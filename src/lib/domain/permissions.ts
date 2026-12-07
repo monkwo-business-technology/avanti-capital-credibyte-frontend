@@ -1,0 +1,65 @@
+/**
+ * Permission catalogue: every guarded action in the application. Which roles hold which permission
+ * (and their approval limits) is configuration (see Roles & Permissions), never code.
+ */
+export const permissionModules = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "borrowers", label: "Borrowers & KYC" },
+  { id: "origination", label: "Origination & Underwriting" },
+  { id: "disbursement", label: "Disbursement" },
+  { id: "repayments", label: "Repayments" },
+  { id: "collections", label: "Collections & Restructuring" },
+  { id: "governance", label: "Approvals & Audit" },
+  { id: "reports", label: "Reports" },
+  { id: "investments", label: "Investments" },
+  { id: "finance", label: "Finance & statements" },
+  { id: "admin", label: "Administration" },
+] as const;
+
+export const permissions = [
+  { key: "dashboard.view", label: "View dashboard", module: "dashboard", level: "view" },
+  { key: "borrowers.view", label: "View borrowers", module: "borrowers", level: "view" },
+  { key: "borrowers.create", label: "Register borrowers", module: "borrowers", level: "edit" },
+  { key: "borrowers.documents.upload", label: "Upload KYC documents", module: "borrowers", level: "edit" },
+  { key: "borrowers.kyc.verify", label: "Verify KYC documents", module: "borrowers", level: "edit", sensitive: true },
+  { key: "applications.view", label: "View applications and loans", module: "origination", level: "view" },
+  { key: "applications.create", label: "Create and submit applications", module: "origination", level: "edit" },
+  { key: "applications.review", label: "Start review / return applications", module: "origination", level: "edit" },
+  { key: "applications.approve", label: "Approve or reject applications", module: "origination", level: "edit", sensitive: true },
+  { key: "applications.eligibility.override", label: "Sign off manual eligibility", module: "origination", level: "edit", sensitive: true },
+  { key: "applications.collateral.manage", label: "Record collateral", module: "origination", level: "edit" },
+  { key: "bureau.check", label: "Run credit bureau check", module: "origination", level: "edit" },
+  { key: "disbursements.execute", label: "Disburse loans", module: "disbursement", level: "edit", sensitive: true },
+  { key: "loans.cancel", label: "Cancel approved loans", module: "disbursement", level: "edit", sensitive: true },
+  { key: "repayments.post", label: "Post repayments", module: "repayments", level: "edit" },
+  { key: "repayments.reverse", label: "Reverse repayments", module: "repayments", level: "edit", sensitive: true },
+  { key: "repayments.payoff", label: "Quote and post payoff", module: "repayments", level: "edit" },
+  { key: "collections.view", label: "View collections", module: "collections", level: "view" },
+  { key: "collections.manage", label: "Log collection activities and PTP", module: "collections", level: "edit" },
+  { key: "collections.delinquency.run", label: "Run delinquency evaluation", module: "collections", level: "edit" },
+  { key: "waivers.request", label: "Request penalty waivers", module: "collections", level: "edit" },
+  { key: "loans.restructure", label: "Restructure loans", module: "collections", level: "edit", sensitive: true },
+  { key: "loans.writeoff", label: "Write off loans", module: "collections", level: "edit", sensitive: true },
+  { key: "approvals.view", label: "View maker-checker queue", module: "governance", level: "view" },
+  { key: "approvals.decide", label: "Approve maker-checker requests", module: "governance", level: "edit", sensitive: true },
+  { key: "audit.view", label: "View audit trail", module: "governance", level: "view" },
+  { key: "reports.view", label: "View reports and statements", module: "reports", level: "view" },
+  { key: "investments.view", label: "View investors and investments", module: "investments", level: "view" },
+  { key: "investments.manage", label: "Book investments, payouts, rollovers and liquidations", module: "investments", level: "edit", sensitive: true },
+  { key: "finance.view", label: "View financial statements and registers", module: "finance", level: "view" },
+  { key: "finance.manage", label: "Record expenses, income, bank balances, placements and fixed assets", module: "finance", level: "edit", sensitive: true },
+  { key: "migration.import", label: "Import legacy loan and investment registers", module: "admin", level: "edit", sensitive: true },
+  { key: "rules.manage", label: "Change business rules", module: "admin", level: "edit", sensitive: true },
+  { key: "workflows.manage", label: "Configure approval workflows", module: "admin", level: "edit", sensitive: true },
+  { key: "products.view", label: "View loan products", module: "admin", level: "view" },
+  { key: "products.manage", label: "Create and edit loan products", module: "admin", level: "edit", sensitive: true },
+  { key: "config.manage", label: "Manage lookups and parameters", module: "admin", level: "edit", sensitive: true },
+  { key: "bureau.configure", label: "Configure credit bureau connector", module: "admin", level: "edit", sensitive: true },
+  { key: "roles.manage", label: "Manage roles, permissions and limits", module: "admin", level: "edit", sensitive: true },
+  { key: "users.manage", label: "Manage users", module: "admin", level: "edit", sensitive: true },
+  { key: "brand.manage", label: "Manage brand settings", module: "admin", level: "edit" },
+] as const;
+
+export type PermissionKey = (typeof permissions)[number]["key"];
+
+export const allPermissionKeys: string[] = permissions.map((p) => p.key);

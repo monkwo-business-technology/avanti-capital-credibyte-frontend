@@ -1,0 +1,40 @@
+{
+  "name": "credibit-avanti-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Credibit Avanti loan management web application (Next.js).",
+  "scripts": {
+    "dev": "node scripts/run-env.mjs local dev",
+    "dev:test": "node scripts/run-env.mjs test dev",
+    "build": "node scripts/run-env.mjs local build",
+    "build:test": "node scripts/run-env.mjs test build",
+    "start": "node scripts/run-env.mjs local start",
+    "start:test": "node scripts/run-env.mjs test start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "ui:refresh": "npm pack ../credibit--web-component --pack-destination vendor && npm install @credigit/web-ui@file:vendor/credigit-web-ui-0.1.0.tgz"
+  },
+  "dependencies": {
+    "@azure/msal-browser": "5.31.0",
+    "@credigit/web-ui": "file:vendor/credigit-web-ui-0.1.0.tgz",
+    "lucide-react": "1.70.0",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.0",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
