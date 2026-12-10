@@ -40,5 +40,7 @@ export function yearsBetween(from: IsoDate, to: IsoDate): number {
 /** Due date of period `k` (1-based) from a start date, for a frequency defined by months or days per period. */
 export function periodDate(start: IsoDate, k: number, frequency: { monthsPerPeriod?: number; daysPerPeriod?: number }): IsoDate {
   if (frequency.monthsPerPeriod) return addMonths(start, frequency.monthsPerPeriod * k);
-  return addDays(start, (frequency.daysPerPeriod ?? 30) * k);
+  // A frequency defines its period in its lookup meta; never assume one.
+  if (!frequency.daysPerPeriod) throw new Error("Repayment frequency has neither monthsPerPeriod nor daysPerPeriod configured.");
+  return addDays(start, frequency.daysPerPeriod * k);
 }

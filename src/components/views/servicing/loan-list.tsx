@@ -9,7 +9,7 @@ import type { Loan } from "@/lib/domain/types";
 import { useDb, useFormat } from "@/lib/store/hooks";
 import { loanStatusLabels, loanStatusTones } from "@/lib/ui/status";
 
-const listed = ["ACTIVE", "DELINQUENT", "RESTRUCTURED", "CLOSED", "WRITTEN_OFF"];
+const listed = ["ACTIVE", "IN_ARREARS", "DELINQUENT", "RESTRUCTURED", "CLOSED", "WRITTEN_OFF"];
 
 type Row = Loan & {
   borrowerName: string;

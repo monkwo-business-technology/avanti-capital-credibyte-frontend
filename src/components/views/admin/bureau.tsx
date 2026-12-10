@@ -112,6 +112,9 @@ function ProfileCard({ profile }: { profile: BureauProfile }) {
             <Field label="Timeout">
               <RuleValueInput type="number" integer min={0} unit="ms" value={p.timeoutMs} onChange={(v) => set("timeoutMs", n(v))} />
             </Field>
+            <Field label="Endpoint path" htmlFor={`${p.id}-endpoint`} description="HTTP connector: appended to the deployment's bureau URL. Credentials come from the server environment.">
+              <Input id={`${p.id}-endpoint`} value={p.endpointPath ?? ""} onChange={(e) => set("endpointPath", e.target.value || undefined)} />
+            </Field>
             <Stack gap="small">
               <Switch label="Active profile" checked={p.active} onCheckedChange={(c) => set("active", c)} />
               <Switch label="Simulate outage (demo)" checked={p.simulateOutage} onCheckedChange={(c) => set("simulateOutage", c)} />

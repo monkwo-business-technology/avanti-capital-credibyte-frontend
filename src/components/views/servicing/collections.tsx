@@ -54,6 +54,7 @@ export function CollectionsView() {
   const { can } = useCurrentUser();
   const [activityFor, setActivityFor] = useState<Row | null>(null);
   const [ptpFor, setPtpFor] = useState<Row | null>(null);
+  const [escalateFor, setEscalateFor] = useState<Row | null>(null);
 
   const summary = portfolioSummary(db);
   const rows: Row[] = db.loans
@@ -75,7 +76,7 @@ export function CollectionsView() {
         openPtp: l.promises.find((p) => p.status === "OPEN"),
       };
     })
-    .filter((r) => r.overdue > 0 || r.status === "DELINQUENT");
+    .filter((r) => r.overdue > 0 || r.status === "DELINQUENT" || r.status === "IN_ARREARS");
 
   const ptps: PtpRow[] = db.loans.flatMap((l) => l.promises.map((p) => ({ ...p, loanId: l.id, loanRef: l.ref, borrowerName: db.borrowers.find((b) => b.id === l.borrowerId)?.name ?? "—" })));
   const parPct = summary.outstandingPrincipal ? (summary.parPrincipal / summary.outstandingPrincipal) * 100 : 0;
@@ -118,6 +119,7 @@ export function CollectionsView() {
         ),
     },
     { id: "follow", header: "Next follow-up", accessor: (r) => r.nextFollowUp ?? "", sortable: true, cell: (r) => fmt.date(r.nextFollowUp) },
+    { id: "escalation", header: "Escalation", accessor: (r) => r.escalations?.[0]?.level ?? "", cell: (r) => (r.escalations?.[0] ? <Badge tone="warning">{fmt.lookup("escalationLevels", r.escalations[0].level)}</Badge> : "—") },
     { id: "ptp", header: "Open PTP", accessor: (r) => r.openPtp?.amount ?? 0, cell: (r) => (r.openPtp ? `${fmt.money(r.openPtp.amount)} by ${fmt.date(r.openPtp.promiseDate)}` : "—") },
     {
       id: "actions",
@@ -131,6 +133,9 @@ export function CollectionsView() {
             </Button>
             <Button size="small" variant="tertiary" onClick={() => setPtpFor(r)}>
               Record PTP
+            </Button>
+            <Button size="small" variant="tertiary" onClick={() => setEscalateFor(r)}>
+              Escalate
             </Button>
           </div>
         ) : null,
@@ -228,6 +233,7 @@ export function CollectionsView() {
       </Card>
       {activityFor && <ActivityModal row={activityFor} onClose={() => setActivityFor(null)} />}
       {ptpFor && <PtpModal row={ptpFor} onClose={() => setPtpFor(null)} />}
+      {escalateFor && <EscalateModal row={escalateFor} onClose={() => setEscalateFor(null)} />}
     </div>
   );
 }
@@ -309,6 +315,45 @@ function PtpModal({ row, onClose }: { row: Row; onClose: () => void }) {
           <Input type="date" value={date} min={fmt.businessDate} onChange={(e) => setDate(e.target.value)} />
         </Field>
       </Grid>
+    </Modal>
+  );
+}
+
+function EscalateModal({ row, onClose }: { row: Row; onClose: () => void }) {
+  const fmt = useFormat();
+  const run = useRun();
+  const levels = fmt.options("escalationLevels");
+  const [level, setLevel] = useState(levels[0]?.value ?? "");
+  const [reason, setReason] = useState("");
+  return (
+    <Modal
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Escalate account"
+      description={`${row.ref} — ${row.borrowerName} · ${fmt.money(row.overdue)} overdue, ${row.dpd} DPD`}
+      footer={
+        <>
+          <Button variant="tertiary" onClick={onClose}>
+            Cancel
+          </Button>
+          <SubmitButton
+            onClick={async () => {
+              if (await run("escalateLoan", [row.id, { level, reason }])) onClose();
+            }}
+          >
+            Escalate
+          </SubmitButton>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Escalate to" required>
+          <Select value={level} onChange={(e) => setLevel(e.target.value)} options={levels} />
+        </Field>
+        <Field label="Reason" required>
+          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
+        </Field>
+      </div>
     </Modal>
   );
 }

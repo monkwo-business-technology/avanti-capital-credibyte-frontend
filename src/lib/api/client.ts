@@ -14,6 +14,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Pages reachable without a session (sign-in and password recovery). */
+export const publicPaths = ["/login", "/forgot-password", "/reset-password", "/auth/microsoft/callback"];
+
 /** `keepSessionOn401`: a 401 means "wrong credentials" for this call (e.g. current password), not an expired session. */
 type RequestOptions = { method?: string; body?: unknown; auth?: boolean; keepSessionOn401?: boolean };
 
@@ -23,12 +26,15 @@ type RequestOptions = { method?: string; body?: unknown; auth?: boolean; keepSes
  */
 export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
-  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  // FormData (file uploads) sets its own multipart content type and boundary.
+  const form = opts.body instanceof FormData;
+  if (opts.body !== undefined && !form) headers["content-type"] = "application/json";
   const token = opts.auth === false ? null : getToken();
   if (token) headers.authorization = `Bearer ${token}`;
   let res: Response;
   try {
-    res = await fetch(`${appConfig.apiBaseUrl}${path}`, { method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"), headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+    const body = opts.body === undefined ? undefined : form ? (opts.body as FormData) : JSON.stringify(opts.body);
+    res = await fetch(`${appConfig.apiBaseUrl}${path}`, { method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"), headers, body });
   } catch {
     throw new ApiError(0, "The server could not be reached. Check your connection and try again.");
   }
@@ -39,7 +45,7 @@ export async function api<T>(path: string, opts: RequestOptions = {}): Promise<T
     const detail: string = problem || res.statusText || "Request failed.";
     if (res.status === 401 && opts.auth !== false && token && !opts.keepSessionOn401) {
       writeApiSession(null);
-      if (!window.location.pathname.startsWith("/login")) {
+      if (!publicPaths.some((p) => window.location.pathname.startsWith(p))) {
         // Outside React (no router here); a full navigation also drops all in-memory state of the expired session.
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);

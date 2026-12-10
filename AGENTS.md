@@ -15,3 +15,14 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Push gate (hard rule)
+
+- Push only from the local `develop` branch, only to `origin/develop`, and only through the push gate (`.githooks/pre-push` → `scripts/push-gate.mjs`: unit and integration tests, migrations, app start). See README "Push gate".
+- Never bypass it: no `git push --no-verify`, no `PUSH_GATE_DRY_RUN`, no changing `core.hooksPath`.
+- If the gate fails, fix the cause and commit; do not push a partial or untested tree.
+
+## Accounts and sign-in (hard rule)
+
+- No built-in, demo or test login accounts in app code: no persona picker, no demo sign-in, no in-browser data mode. The only seeded account is the system administrator, created by the backend migration; every other user is created through the app.
+- Test users belong in test fixtures only (domain tests, backend e2e), never in code that ships to the browser.

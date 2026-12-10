@@ -6,7 +6,7 @@ import { KeyRound } from "lucide-react";
 import { Alert, AuthCard, Band, Button, Field, Form, Logo, PasswordInput, PasswordStrength, Spinner, evaluatePassword } from "@credigit/web-ui";
 
 import { changePassword, getAuthConfig } from "@/lib/api/auth";
-import { isApiMode, readApiSession, writeApiSession } from "@/lib/api/session";
+import { pendingSignInStep, readApiSession } from "@/lib/api/session";
 import { useIsClient, useSessionUserId } from "@/lib/store/hooks";
 import { passwordRulesFromPolicy, type PasswordPolicy } from "@/lib/ui/password-policy";
 
@@ -24,17 +24,7 @@ export default function ChangePasswordPage() {
       </div>
     );
   }
-  return isApiMode ? <ChangePasswordForm /> : <MockNotice />;
-}
-
-function MockNotice() {
-  return (
-    <Band theme="light" spacing="large" className="min-h-screen">
-      <AuthCard logo={<Logo />} icon={<KeyRound className="size-6" />} title="Change password" back={{ label: "Back to dashboard", href: "/" }}>
-        <Alert tone="info">Passwords are managed by the server. This demo runs on in-browser data, so there is no password to change.</Alert>
-      </AuthCard>
-    </Band>
-  );
+  return <ChangePasswordForm />;
 }
 
 function ChangePasswordForm() {
@@ -67,9 +57,11 @@ function ChangePasswordForm() {
     setBusy(true);
     try {
       await changePassword(current, next);
-      const session = readApiSession();
-      if (session) writeApiSession({ ...session, mustChangePassword: false });
-      router.replace(new URLSearchParams(window.location.search).get("next") ?? "/");
+      // A first sign-in may still need two-factor enrolment before the app opens.
+      const target = new URLSearchParams(window.location.search).get("next");
+      const nextPath = target && target.startsWith("/") && !target.startsWith("//") ? target : "/";
+      const step = pendingSignInStep();
+      router.replace(step ? `${step}?next=${encodeURIComponent(nextPath)}` : nextPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

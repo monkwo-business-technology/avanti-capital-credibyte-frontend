@@ -1,5 +1,5 @@
 import { yearsBetween } from "./dates";
-import type { Borrower, BureauReport, Collateral, EligibilityResult, EligibilityRules, IsoDate, Minor, RuleOutcome } from "./types";
+import type { Borrower, BorrowerDocument, BureauReport, Collateral, EligibilityResult, EligibilityRules, IsoDate, Minor, RuleOutcome, ScoreBand } from "./types";
 
 export type EligibilityInput = {
   rules: EligibilityRules;
@@ -15,7 +15,28 @@ export type EligibilityInput = {
   collateral: Collateral[];
   asOf: IsoDate;
   format: (minor: Minor) => string;
+  /** Business borrower types are checked for operating tenure (borrower-type lookup meta.operatingTenureApplies). */
+  operatingTenureApplies?: boolean;
+  /** Outstanding principal on the borrower's other servicing loans (exposure cap). */
+  existingExposure?: Minor;
+  /** Score bands of the bureau profile that produced the report (risk band rule). */
+  scoreBands?: ScoreBand[];
+  /** Documents attached to the application (required loan documents rule). */
+  loanDocuments?: BorrowerDocument[];
+  /** Label for a document type code. */
+  documentLabel?: (code: string) => string;
 };
+
+/** Band containing `score`, from the configured score bands. */
+export function scoreBandFor(bands: ScoreBand[], score: number | undefined): ScoreBand | undefined {
+  if (score === undefined) return undefined;
+  return bands.find((b) => score >= b.min && score <= b.max);
+}
+
+/** Whether any configured rule needs a credit bureau report. */
+export function bureauRulesApply(rules: EligibilityRules): boolean {
+  return rules.bureauCheckRequired || rules.minBureauScore !== null || rules.maxBureauDefaults !== null || !!rules.minRiskBand;
+}
 
 /** Evaluates every configured eligibility rule and returns itemised Passed / Flagged / Failed results (PRD 4.2.2). */
 export function evaluateEligibility(input: EligibilityInput): { results: EligibilityResult[]; overall: RuleOutcome } {
@@ -36,6 +57,15 @@ export function evaluateEligibility(input: EligibilityInput): { results: Eligibi
       const age = yearsBetween(borrower.dateOfBirth, input.asOf);
       const ok = (rules.minAge === null || age >= rules.minAge) && (rules.maxAge === null || age <= rules.maxAge);
       add("AGE", "Borrower age", ok ? "PASSED" : "FAILED", `Age ${age}; allowed ${rules.minAge ?? "—"} to ${rules.maxAge ?? "—"}`);
+    }
+  }
+
+  if (input.operatingTenureApplies && rules.minOperatingYears != null) {
+    if (!borrower.operatingSince) add("OPERATING_TENURE", "Operating tenure", "FLAGGED", "Operating start date not captured");
+    else {
+      const years = yearsBetween(borrower.operatingSince, input.asOf);
+      const ok = years >= rules.minOperatingYears;
+      add("OPERATING_TENURE", "Operating tenure", ok ? "PASSED" : "FAILED", `Operating for ${years} year(s); minimum ${rules.minOperatingYears}`);
     }
   }
 
@@ -64,7 +94,13 @@ export function evaluateEligibility(input: EligibilityInput): { results: Eligibi
     add("DTI", "Debt-to-income ratio", ok ? "PASSED" : "FAILED", `DTI ${Number.isFinite(dti) ? dti.toFixed(1) : "∞"}%; maximum ${rules.maxDebtToIncome}%`);
   }
 
-  if (rules.bureauCheckRequired || rules.minBureauScore !== null || rules.maxBureauDefaults !== null) {
+  if (rules.maxExposure != null) {
+    const total = (input.existingExposure ?? 0) + input.amount;
+    const ok = total <= rules.maxExposure;
+    add("EXPOSURE", "Maximum total exposure", ok ? "PASSED" : "FAILED", `Total exposure ${format(total)} including this loan; maximum ${format(rules.maxExposure)}`);
+  }
+
+  if (bureauRulesApply(rules)) {
     const b = input.bureau;
     if (!b) {
       add("BUREAU", "Credit bureau check", rules.bureauCheckRequired ? "FLAGGED" : "PASSED", "No credit bureau report on file");
@@ -84,18 +120,40 @@ export function evaluateEligibility(input: EligibilityInput): { results: Eligibi
         const ok = (b.defaults ?? 0) <= rules.maxBureauDefaults;
         add("BUREAU_DEFAULTS", "Maximum bureau defaults", ok ? "PASSED" : "FAILED", `${b.defaults ?? 0} default(s) reported; maximum ${rules.maxBureauDefaults}`);
       }
+      if (rules.minRiskBand) {
+        const bands = input.scoreBands ?? [];
+        const required = bands.find((x) => x.label === rules.minRiskBand);
+        const band = scoreBandFor(bands, b.score);
+        if (!required) add("BUREAU_BAND", "Minimum risk band", "FLAGGED", `Risk band "${rules.minRiskBand}" is not configured on the bureau profile`);
+        else {
+          const ok = !!band && band.min >= required.min;
+          add("BUREAU_BAND", "Minimum risk band", ok ? "PASSED" : "FAILED", `Score ${b.score} is in band ${band?.label ?? "—"}; minimum band ${required.label}`);
+        }
+      }
     }
   }
 
   if (rules.collateralRequiredAbove !== null && input.amount > rules.collateralRequiredAbove) {
-    const verified = input.collateral.filter((c) => c.verification === "VERIFIED").reduce((a, c) => a + c.valuation, 0);
-    const ok = verified > 0;
+    const counted = input.collateral.filter((c) => c.verification === "VERIFIED" && (!rules.collateralLienRequired || c.lienStatus === "REGISTERED"));
+    const verified = counted.reduce((a, c) => a + c.valuation, 0);
+    const ratio = rules.collateralCoverageRatio ?? null;
+    const needed = ratio === null ? 0 : Math.ceil((input.amount * ratio) / 100);
+    const ok = verified > 0 && verified >= needed;
+    const what = `${rules.collateralLienRequired ? "verified collateral with a registered lien" : "verified collateral"}${ratio === null ? "" : ` covering ${ratio}% of principal (${format(needed)})`}`;
     add(
       "COLLATERAL",
       "Collateral requirement",
       ok ? "PASSED" : "FLAGGED",
-      ok ? `Verified collateral of ${format(verified)} recorded` : `Verified collateral required for amounts above ${format(rules.collateralRequiredAbove)}`,
+      ok ? `Collateral requirement satisfied: ${format(verified)} of ${what}` : `Requires ${what} for amounts above ${format(rules.collateralRequiredAbove)}; ${format(verified)} recorded`,
     );
+  }
+
+  const requiredDocs = rules.requiredLoanDocuments ?? [];
+  if (requiredDocs.length) {
+    const docs = input.loanDocuments ?? [];
+    const missing = requiredDocs.filter((t) => !docs.some((d) => d.typeCode === t && d.status === "VERIFIED"));
+    const label = input.documentLabel ?? ((c: string) => c);
+    add("LOAN_DOCUMENTS", "Loan documents", missing.length ? "FLAGGED" : "PASSED", missing.length ? `Verified documents outstanding: ${missing.map(label).join(", ")}` : "All required loan documents verified");
   }
 
   const overall: RuleOutcome = results.some((r) => r.outcome === "FAILED") ? "FAILED" : results.some((r) => r.outcome === "FLAGGED") ? "FLAGGED" : "PASSED";

@@ -275,6 +275,8 @@ export function EligibilityTab({ loan }: { loan: Loan }) {
                   items={[
                     { label: "Bureau", value: report.bureauName },
                     { label: "Bureau reference", value: report.bureauRef, mono: true },
+                    { label: "Risk band", value: report.riskBand },
+                    { label: "Response time", value: report.latencyMs !== undefined ? `${report.latencyMs} ms` : undefined },
                     { label: "Defaults", value: report.defaults !== undefined ? String(report.defaults) : undefined },
                     { label: "Delinquencies", value: report.delinquencies !== undefined ? String(report.delinquencies) : undefined },
                     { label: "External accounts", value: report.accounts !== undefined ? String(report.accounts) : undefined },
@@ -485,6 +487,7 @@ export function StatementTab({ loan }: { loan: Loan }) {
   const columns: DataTableColumn<StatementLine & { idx: number }>[] = [
     { id: "date", header: "Date", accessor: "date", cell: (l) => fmt.date(l.date) },
     { id: "description", header: "Description", accessor: "description", cell: (l) => <span className={l.reversed ? "text-fg-subtle line-through" : undefined}>{l.description}</span> },
+    { id: "scheduled", header: "Scheduled due", numeric: true, accessor: (l) => l.scheduled ?? 0, cell: (l) => (l.scheduled ? fmt.money(l.scheduled) : ""), csv: (l) => (l.scheduled ? fmt.major(l.scheduled) : "") },
     { id: "debit", header: "Debit", numeric: true, accessor: "debit", cell: (l) => (l.debit ? fmt.money(l.debit) : ""), csv: (l) => (l.debit ? fmt.major(l.debit) : "") },
     { id: "credit", header: "Credit", numeric: true, accessor: "credit", cell: (l) => (l.credit ? fmt.money(l.credit) : ""), csv: (l) => (l.credit ? fmt.major(l.credit) : "") },
     { id: "balance", header: "Balance", numeric: true, accessor: "balance", cell: (l) => fmt.money(l.balance), csv: (l) => fmt.major(l.balance) },

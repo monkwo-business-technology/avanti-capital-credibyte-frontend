@@ -2,10 +2,11 @@
 
 import { appConfig } from "../app-config";
 
-/** True when the app talks to the NestJS backend (NEXT_PUBLIC_DATA_SOURCE=api). */
-export const isApiMode = appConfig.dataSource === "api";
-
-export type ApiSession = { token: string; userId: string; mustChangePassword?: boolean };
+/**
+ * Signed-in session (bearer token + user id). While `mustChangePassword` or `mfaSetupRequired` is set the server only
+ * accepts the first-sign-in steps, and the app routes the user to them.
+ */
+export type ApiSession = { token: string; userId: string; mustChangePassword?: boolean; mfaSetupRequired?: boolean };
 
 const apiSessionKey = `avanti.apiSession.${appConfig.env}`;
 const listeners = new Set<() => void>();
@@ -25,7 +26,7 @@ export function notifySession() {
 let cachedRaw: string | null = null;
 let cachedSession: ApiSession | null = null;
 
-/** API-mode session (bearer token + user id), kept for the browser tab only. */
+/** Session (bearer token + user id), kept for the browser tab only. */
 export function readApiSession(): ApiSession | null {
   try {
     const raw = window.sessionStorage.getItem(apiSessionKey);
@@ -51,4 +52,12 @@ export function writeApiSession(session: ApiSession | null) {
 
 export function getToken(): string | null {
   return readApiSession()?.token ?? null;
+}
+
+/** Where a signed-in session must go before using the app, or null when it is fully set up. */
+export function pendingSignInStep(session: ApiSession | null = readApiSession()): "/change-password" | "/mfa-setup" | null {
+  if (!session) return null;
+  if (session.mustChangePassword) return "/change-password";
+  if (session.mfaSetupRequired) return "/mfa-setup";
+  return null;
 }

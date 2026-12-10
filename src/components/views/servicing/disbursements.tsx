@@ -5,6 +5,7 @@ import { Banknote, CheckCircle2, XCircle } from "lucide-react";
 import { Button, Card, CardContent, CardHeader, CardTitle, Chip, ChipList, DataTable, EmptyState, Grid, ModuleHeader, StatCard, type DataTableColumn } from "@credigit/web-ui";
 
 import { addDays } from "@/lib/domain/dates";
+import { ruleNumber } from "@/lib/domain/rules";
 import { disbursementReadiness } from "@/lib/domain/commands";
 import { upfrontFees } from "@/lib/domain/schedule";
 import type { Loan } from "@/lib/domain/types";
@@ -30,7 +31,8 @@ export function DisbursementsView() {
     .filter((l) => l.disbursement)
     .map((l) => ({ ...l, borrowerName: db.borrowers.find((b) => b.id === l.borrowerId)?.name ?? "—", d: l.disbursement!, channelLabel: fmt.lookup("disbursementChannels", l.disbursement!.channel) }));
 
-  const windowStart = addDays(fmt.businessDate, -90);
+  const windowDays = ruleNumber(db.config, "dashboard.disbursements.windowDays");
+  const windowStart = addDays(fmt.businessDate, -windowDays);
   const thisMonth = done.filter((r) => r.d.date > windowStart && r.d.date <= fmt.businessDate);
 
   const queueColumns: DataTableColumn<QueueRow>[] = [
@@ -88,7 +90,7 @@ export function DisbursementsView() {
       <Grid columns={{ base: 1, sm: 3 }} gap="medium">
         <StatCard label="Awaiting disbursement" value={String(queue.length)} hint={fmt.money(queue.reduce((a, r) => a + r.amount, 0))} icon={<Banknote className="size-5" />} />
         <StatCard label="Ready to release" value={String(queue.filter((r) => r.ready).length)} hint="All checks satisfied" tone="success" icon={<CheckCircle2 className="size-5" />} />
-        <StatCard label="Disbursed, last 90 days" value={fmt.compact(thisMonth.reduce((a, r) => a + r.d.gross, 0))} hint={`${thisMonth.length} loan(s)`} tone="accent" icon={<Banknote className="size-5" />} />
+        <StatCard label={`Disbursed, last ${windowDays} days`} value={fmt.compact(thisMonth.reduce((a, r) => a + r.d.gross, 0))} hint={`${thisMonth.length} loan(s)`} tone="accent" icon={<Banknote className="size-5" />} />
       </Grid>
       <Card>
         <CardHeader>

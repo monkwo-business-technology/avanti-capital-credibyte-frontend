@@ -9,12 +9,10 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  DataTable,
   ModuleHeader,
   PermissionGate,
   PermissionMatrix,
   RuleValueInput,
-  StatusBadge,
   Switch,
   Table,
   TableBody,
@@ -24,15 +22,14 @@ import {
   TableRow,
   Tabs,
   diffRoleGrants,
-  type DataTableColumn,
   type PermissionGrants,
 } from "@credigit/web-ui";
 
-import { permissionModules, permissions } from "@/lib/domain/permissions";
-import type { Role, User } from "@/lib/domain/types";
+import { permissionModules, permissions, superuserRoleId } from "@/lib/domain/permissions";
+import type { Role } from "@/lib/domain/types";
 import { useCurrentUser, useDb, useFormat, useRun } from "@/lib/store/hooks";
 
-const SYSADMIN_ROLE = "role_sysadmin";
+import { UsersPanel } from "./users";
 
 export function RolesView() {
   const { can } = useCurrentUser();
@@ -115,7 +112,7 @@ function LimitsTab() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <Switch label={r.status === "ACTIVE" ? "Active" : "Inactive"} checked={r.status === "ACTIVE"} disabled={base.id === SYSADMIN_ROLE} onCheckedChange={(c) => update(base, { status: c ? "ACTIVE" : "INACTIVE" })} />
+                    <Switch label={r.status === "ACTIVE" ? "Active" : "Inactive"} checked={r.status === "ACTIVE"} disabled={base.id === superuserRoleId(db.config)} onCheckedChange={(c) => update(base, { status: c ? "ACTIVE" : "INACTIVE" })} />
                   </TableCell>
                   <TableCell>
                     <Button
@@ -165,7 +162,7 @@ function MatrixTab() {
       label="Role permissions"
       permissions={permissions.map((p) => ({ key: p.key, label: p.label, module: p.module, level: p.level, sensitive: "sensitive" in p ? p.sensitive : undefined }))}
       modules={permissionModules}
-      roles={db.roles.map((r) => ({ id: r.id, label: r.name, description: r.description, grantsAll: r.id === SYSADMIN_ROLE }))}
+      roles={db.roles.map((r) => ({ id: r.id, label: r.name, description: r.description, grantsAll: r.id === superuserRoleId(db.config) }))}
       grants={grants}
       initialGrants={initial}
       onGrantsChange={(next) => setGrants(next)}
@@ -180,12 +177,5 @@ function MatrixTab() {
 }
 
 function UsersTab() {
-  const db = useDb();
-  const columns: DataTableColumn<User>[] = [
-    { id: "name", header: "Name", accessor: "name", sortable: true, cell: (u) => <span className="font-semibold text-fg">{u.name}</span> },
-    { id: "email", header: "Email", accessor: "email" },
-    { id: "role", header: "Role", accessor: (u) => db.roles.find((r) => r.id === u.roleId)?.name ?? u.roleId, sortable: true },
-    { id: "status", header: "Status", accessor: "status", cell: (u) => <StatusBadge status={u.status} tones={{ ACTIVE: "success", SUSPENDED: "warning", INACTIVE: "neutral" }} /> },
-  ];
-  return <DataTable label="Users" columns={columns} data={db.users} getRowId={(u) => u.id} searchable filters={[{ id: "role", label: "Role", columnId: "role" }]} exportFilename="users.csv" />;
+  return <UsersPanel />;
 }

@@ -89,7 +89,8 @@ export function canDecide(config: Config, req: PendingRequest, actorId: string, 
   const step = currentStep(req);
   if (!step) return { ok: false, reason: "This request has no step awaiting a decision." };
   if (!step.approverRoles.includes(roleId)) return { ok: false, reason: `Step "${step.name}" must be decided by: ${step.approverRoles.join(", ")}.` };
-  if (ruleBool(config, "workflow.sod.makerCannotApprove") && req.makerId === actorId) {
+  // Maker ≠ checker is not configurable: dual control must always mean a distinct second user (PRD 1.2.3, 3.3).
+  if (req.makerId === actorId) {
     return { ok: false, reason: "You initiated this request; a distinct authorised user must approve it." };
   }
   if (ruleBool(config, "workflow.sod.oneDecisionPerUser") && (req.steps ?? []).some((s) => s.decisions.some((d) => d.actorId === actorId))) {

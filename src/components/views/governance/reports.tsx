@@ -182,6 +182,7 @@ function StatementReport() {
   const columns: DataTableColumn<StatementLine & { idx: number }>[] = [
     { id: "date", header: "Date", accessor: "date", cell: (l) => fmt.date(l.date), csv: (l) => l.date },
     { id: "description", header: "Description", accessor: "description", cell: (l) => (l.reversed ? <span className="text-fg-muted line-through">{l.description}</span> : l.description) },
+    { id: "scheduled", header: "Scheduled due", numeric: true, accessor: (l) => l.scheduled ?? 0, cell: (l) => (l.scheduled ? fmt.money(l.scheduled) : ""), csv: (l) => (l.scheduled ? fmt.major(l.scheduled) : "") },
     { id: "debit", header: "Debit", accessor: "debit", numeric: true, cell: (l) => (l.debit ? fmt.money(l.debit) : ""), csv: (l) => fmt.major(l.debit) },
     { id: "credit", header: "Credit", accessor: "credit", numeric: true, cell: (l) => (l.credit ? fmt.money(l.credit) : ""), csv: (l) => fmt.major(l.credit) },
     { id: "balance", header: "Running balance", accessor: "balance", numeric: true, cell: (l) => fmt.money(l.balance), csv: (l) => fmt.major(l.balance) },

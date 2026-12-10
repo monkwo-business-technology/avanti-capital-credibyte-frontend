@@ -23,6 +23,7 @@ import {
 } from "@credigit/web-ui";
 
 import { addDays } from "@/lib/domain/dates";
+import { ruleNumber } from "@/lib/domain/rules";
 import type { Db, Investment } from "@/lib/domain/types";
 import { useCurrentUser, useDb, useFormat, type Formatters } from "@/lib/store/hooks";
 
@@ -53,10 +54,12 @@ export function InvestmentsListView() {
   );
   const live = rows.filter((r) => r.status === "ACTIVE");
   const today = fmt.businessDate;
-  const in30 = addDays(today, 30);
-  const in90 = addDays(today, 90);
-  const payouts30 = live.flatMap((r) => r.payouts.filter((p) => !p.paidAt && p.dueDate <= in30)).reduce((a, p) => a + p.interest + p.principal, 0);
-  const maturing = live.filter((r) => r.maturityDate <= in90);
+  const payoutDays = ruleNumber(db.config, "dashboard.investments.payoutWindowDays");
+  const maturityDays = ruleNumber(db.config, "dashboard.investments.maturityWindowDays");
+  const payoutsUntil = addDays(today, payoutDays);
+  const maturingUntil = addDays(today, maturityDays);
+  const payoutsDue = live.flatMap((r) => r.payouts.filter((p) => !p.paidAt && p.dueDate <= payoutsUntil)).reduce((a, p) => a + p.interest + p.principal, 0);
+  const maturing = live.filter((r) => r.maturityDate <= maturingUntil);
   const sum = (k: "amount" | "monthlyInterest") => live.reduce((a, r) => a + r[k], 0);
 
   const columns: DataTableColumn<Row>[] = [
@@ -90,8 +93,8 @@ export function InvestmentsListView() {
       <Grid columns={{ base: 1, sm: 2, xl: 4 }} gap="medium">
         <StatCard label="Total funding" value={fmt.compact(sum("amount"))} hint={`${live.length} active investments`} icon={<Landmark className="size-5" />} />
         <StatCard label="Monthly interest cost" value={fmt.compact(sum("monthlyInterest"))} icon={<HandCoins className="size-5" />} tone="warning" />
-        <StatCard label="Payouts due in 30 days" value={fmt.compact(payouts30)} icon={<CalendarClock className="size-5" />} tone="info" />
-        <StatCard label="Maturing in 90 days" value={String(maturing.length)} hint={fmt.money(maturing.reduce((a, r) => a + r.amount, 0))} icon={<CalendarClock className="size-5" />} tone="accent" />
+        <StatCard label={`Payouts due in ${payoutDays} days`} value={fmt.compact(payoutsDue)} icon={<CalendarClock className="size-5" />} tone="info" />
+        <StatCard label={`Maturing in ${maturityDays} days`} value={String(maturing.length)} hint={fmt.money(maturing.reduce((a, r) => a + r.amount, 0))} icon={<CalendarClock className="size-5" />} tone="accent" />
       </Grid>
       <DataTable
         label="Investment portfolio"

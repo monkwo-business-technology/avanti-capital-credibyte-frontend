@@ -160,11 +160,11 @@ export function DecisionDialog({ loan, open, onOpenChange, initial }: DialogProp
               <Field label="Approved principal" required description={product ? `Product range ${fmt.money(product.principalMin)} – ${fmt.money(product.principalMax)}` : undefined}>
                 <Input prefix={fmt.currencySymbol} inputMode="decimal" numeric value={amount} onChange={(e) => setAmount(e.target.value)} />
               </Field>
-              <Field label="Approved tenure (installments)" required description={product ? `${product.tenureMin} – ${product.tenureMax}` : undefined}>
+              <Field label={`Approved tenure (${loan.terms.tenureUnit ? fmt.lookup("tenorUnits", loan.terms.tenureUnit).toLowerCase() : "installments"})`} required description={product ? `${product.tenureMin} – ${product.tenureMax}` : undefined}>
                 <Input type="number" value={tenure} onChange={(e) => setTenure(e.target.value)} />
               </Field>
             </Grid>
-            <Field label="Conditions" optional>
+            <Field label="Conditions" optional description="One condition per line; each must be marked satisfied before disbursement.">
               <Textarea value={conditions} onChange={(e) => setConditions(e.target.value)} placeholder="e.g. Perfect lien on collateral before disbursement" />
             </Field>
             <Field label="Notes" optional>

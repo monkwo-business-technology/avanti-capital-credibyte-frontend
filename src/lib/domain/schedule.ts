@@ -1,4 +1,4 @@
-import { periodDate } from "./dates";
+import { addDays, periodDate } from "./dates";
 import { percentOf, roundMinor, splitEven } from "./money";
 import type { Config, InstallmentPlan, IsoDate, LookupItem, Minor, ProductTerms } from "./types";
 
@@ -25,11 +25,23 @@ export function interestAlgorithm(config: Config, code: string): "REDUCING_BALAN
 
 export type ScheduleInput = {
   principal: Minor;
+  /** In `terms.tenureUnit` when set, otherwise a number of installments. */
   tenure: number;
   startDate: IsoDate;
-  terms: Pick<ProductTerms, "frequency" | "interestMethod" | "annualRate" | "fees">;
+  terms: Pick<ProductTerms, "frequency" | "interestMethod" | "annualRate" | "fees" | "firstRepaymentGraceDays" | "tenureUnit">;
   annualRateOverride?: number;
+  /** Restructures re-amortise from their own start date: the first-repayment grace applies to origination only. */
+  skipFirstRepaymentGrace?: boolean;
 };
+
+/** Number of installments for a tenure expressed in the product's tenure unit (tenorUnits lookup meta.months). */
+export function installmentCount(config: Config, terms: Pick<ProductTerms, "frequency" | "tenureUnit">, tenure: number): number {
+  if (!terms.tenureUnit) return tenure;
+  const unit = config.lookups.tenorUnits.find((u) => u.code === terms.tenureUnit);
+  const months = Number(unit?.meta?.months);
+  if (!unit || !(months > 0)) throw new Error(`Tenure unit "${terms.tenureUnit}" is not configured with months.`);
+  return Math.max(1, Math.round((tenure * months * frequencyMeta(config, terms.frequency).periodsPerYear) / 12));
+}
 
 /** Upfront fee total deducted at disbursement. */
 export function upfrontFees(config: Config, principal: Minor, fees: ProductTerms["fees"]): Minor {
@@ -52,7 +64,8 @@ export function buildSchedule(config: Config, input: ScheduleInput): Installment
   const freq = frequencyMeta(config, input.terms.frequency);
   const algorithm = interestAlgorithm(config, input.terms.interestMethod);
   const rate = (input.annualRateOverride ?? input.terms.annualRate) / 100 / freq.periodsPerYear;
-  const n = input.tenure;
+  const n = installmentCount(config, input.terms, input.tenure);
+  const start = input.skipFirstRepaymentGrace ? input.startDate : addDays(input.startDate, input.terms.firstRepaymentGraceDays ?? 0);
   const P = input.principal;
   const feeParts = splitEven(amortizedFees(config, P, input.terms.fees), n, mode);
   const out: InstallmentPlan[] = [];
@@ -64,7 +77,7 @@ export function buildSchedule(config: Config, input: ScheduleInput): Installment
     let balance = P;
     for (let k = 1; k <= n; k++) {
       const principal = principalParts[k - 1];
-      out.push(plan(k, periodDate(input.startDate, k, freq), balance, principal, interestParts[k - 1], feeParts[k - 1]));
+      out.push(plan(k, periodDate(start, k, freq), balance, principal, interestParts[k - 1], feeParts[k - 1]));
       balance -= principal;
     }
     return out;
@@ -77,7 +90,7 @@ export function buildSchedule(config: Config, input: ScheduleInput): Installment
   for (let k = 1; k <= n; k++) {
     const interest = roundMinor(balance * rate, mode);
     const principal = k === n ? balance : Math.min(balance, level - interest);
-    out.push(plan(k, periodDate(input.startDate, k, freq), balance, principal, interest, feeParts[k - 1]));
+    out.push(plan(k, periodDate(start, k, freq), balance, principal, interest, feeParts[k - 1]));
     balance -= principal;
   }
   return out;

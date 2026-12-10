@@ -64,7 +64,9 @@ export type LookupCategory =
   | "expenseCategories"
   | "incomeCategories"
   | "fixedAssetCategories"
-  | "placementInstitutions";
+  | "placementInstitutions"
+  | "ledgerAccounts"
+  | "escalationLevels";
 
 export type AgingBucket = {
   code: string;
@@ -135,6 +137,10 @@ export type BusinessRule = {
   source?: string;
   changedBy?: string;
   changedAt?: IsoDateTime;
+  /** Business date from which the current value applies (PRD 3.1). */
+  effectiveFrom?: IsoDate;
+  /** A value approved to take effect on a later business date; applied when the business date reaches it. */
+  scheduled?: { value: BusinessRule["value"]; effectiveFrom: IsoDate; requestedBy: string; requestedAt: IsoDateTime };
 };
 
 export type Role = {
@@ -158,6 +164,8 @@ export type User = {
   authProviders?: ("LOCAL" | "MICROSOFT")[];
   /** Short name used on legacy records (e.g. "SEUN" as account officer in the loan sheet). */
   alias?: string;
+  /** Set for borrower self-service users: the borrower record this sign-in acts for (PRD §2.3 Borrower). */
+  borrowerId?: string;
 };
 
 export type ScoreBand = { min: number; max: number; label: string; tone: "success" | "info" | "warning" | "danger" };
@@ -172,8 +180,13 @@ export type BureauProfile = {
   /** Demo only: the mock connector returns "Unavailable" while this is on. */
   simulateOutage: boolean;
   /** Demo connector only: fixed responses per primary ID (others are derived deterministically). */
-  mockResponses: { primaryId: string; score: number; defaults: number }[];
+  mockResponses: { primaryId: string; score: number; defaults: number; latencyMs?: number }[];
   fieldMappings: Record<string, string>;
+  /**
+   * HTTP connector only: path appended to the deployment's bureau base URL (BUREAU_HTTP_URL) for this profile's
+   * inquiries. Credentials never live in configuration; they come from the environment.
+   */
+  endpointPath?: string;
 };
 
 export type KycRequirement = { borrowerType: string; documentTypes: string[] };
@@ -186,6 +199,21 @@ export type Config = {
   rules: BusinessRule[];
   kycRequirements: KycRequirement[];
   bureauProfiles: BureauProfile[];
+  /** Message templates per notification event, channel and audience (TD-005). Optional for older databases. */
+  notificationTemplates?: NotificationTemplate[];
+};
+
+export type NotificationChannel = "EMAIL" | "SMS";
+export type NotificationAudience = "BORROWER" | "STAFF";
+
+/** Configurable message for one notification event; `{{placeholder}}` values are filled in when the event occurs. */
+export type NotificationTemplate = {
+  event: string;
+  channel: NotificationChannel;
+  audience: NotificationAudience;
+  enabled: boolean;
+  subject: string;
+  body: string;
 };
 
 // ---------------------------------------------------------------------------
@@ -221,6 +249,22 @@ export type EligibilityRules = {
   minBureauScore: number | null;
   maxBureauDefaults: number | null;
   automatedOnSubmit: boolean;
+  /** Also run automated eligibility when the application moves to Under Review (PRD 4.2.2). */
+  automatedOnReview?: boolean;
+  /** Business borrowers: minimum years since `operatingSince` (PRD 3.1.3 operating tenure). */
+  minOperatingYears?: number | null;
+  /** Maximum total exposure (existing outstanding principal + this loan), minor units. */
+  maxExposure?: Minor | null;
+  /** Product override of the connector's report validity window (days); null = use the bureau profile. */
+  bureauValidityDays?: number | null;
+  /** Lowest acceptable bureau score band (label of a configured score band); null = no band rule. */
+  minRiskBand?: string | null;
+  /** Verified collateral must cover this percent of the principal; null = any verified collateral. */
+  collateralCoverageRatio?: number | null;
+  /** Counted collateral must have a registered lien. */
+  collateralLienRequired?: boolean;
+  /** Loan-specific document types (documentTypes lookup) that must be verified on the application. */
+  requiredLoanDocuments?: string[];
 };
 
 export type ProductTerms = {
@@ -228,7 +272,12 @@ export type ProductTerms = {
   frequency: string;
   interestMethod: string;
   annualRate: number;
+  /** Late-payment grace: days after a due date before an installment counts as overdue (PRD 3.1.2). */
   gracePeriodDays: number;
+  /** First-repayment grace (moratorium): days added before the first installment period starts (PRD 3.1.1). */
+  firstRepaymentGraceDays?: number;
+  /** Unit of `tenure` (tenorUnits lookup); unset = tenure counts installments. */
+  tenureUnit?: string;
   fees: FeeRule[];
   penalty: PenaltyRule;
   waterfall: WaterfallComponent[];
@@ -256,6 +305,8 @@ export type LoanProduct = ProductTerms & {
   version: number;
   effectiveFrom: IsoDate;
   updatedAt: IsoDateTime;
+  /** Next version, saved with a future effectiveFrom: new applications use it from that business date (PRD 3.1). */
+  scheduled?: { product: Omit<LoanProduct, "scheduled">; requestedBy: string; requestedAt: IsoDateTime };
 };
 
 // ---------------------------------------------------------------------------
@@ -273,9 +324,16 @@ export type BorrowerDocument = {
   status: DocumentStatus;
   uploadedAt: IsoDateTime;
   uploadedBy: string;
+  uploadedById?: string;
   verifiedBy?: string;
   verifiedAt?: IsoDateTime;
   note?: string;
+  /** Document validity end; once the business date passes it the document becomes Expired. */
+  expiresOn?: IsoDate;
+  /** Stored file (set by the API when the file itself was uploaded; absent for metadata-only records). */
+  storageKey?: string;
+  contentType?: string;
+  sha256?: string;
 };
 
 export type Borrower = {
@@ -285,6 +343,8 @@ export type Borrower = {
   name: string;
   primaryId: string;
   dateOfBirth?: IsoDate;
+  /** Business borrowers: date of incorporation / start of trading (operating tenure rule). */
+  operatingSince?: IsoDate;
   phone: string;
   email: string;
   address: string;
@@ -292,7 +352,11 @@ export type Borrower = {
   monthlyIncome: Minor;
   monthlyObligations: Minor;
   kycStatus: KycStatus;
+  /** Effective risk tier: the manual override when set, otherwise computed from the riskTiers lookup (PRD 2.2.1). */
   riskTier?: string;
+  /** How the effective tier was set; a manual override needs a reason and is audited. */
+  riskTierBasis?: string;
+  riskTierOverride?: { tier: string; reason: string; by: string; at: IsoDateTime };
   accountOfficerId?: string;
   status: "ACTIVE" | "INACTIVE";
   documents: BorrowerDocument[];
@@ -321,7 +385,20 @@ export type BureauReport = {
   defaults?: number;
   delinquencies?: number;
   accounts?: number;
+  /** Score band (configured on the profile) the score falls in. */
+  riskBand?: string;
+  /** Connector response time; above the profile timeout the inquiry is recorded as Unavailable. */
+  latencyMs?: number;
+  /** Structured summary read through the profile's field mappings. */
+  summary?: Record<string, string | number>;
+  /** Raw connector response (JSON text). */
+  raw?: string;
+  /** Unavailable inquiries: id of the retry that superseded this one. */
+  retriedBy?: string;
 };
+
+/** Condition attached to an approval, to be satisfied before disbursement (PRD 4.3.1). */
+export type ApprovalCondition = { id: string; text: string; satisfied: boolean; satisfiedBy?: string; satisfiedAt?: IsoDateTime; note?: string };
 
 // ---------------------------------------------------------------------------
 // Loans (application + loan are one record — PRD §5)
@@ -336,6 +413,8 @@ export type LoanStatus =
   | "REJECTED"
   | "CANCELLED"
   | "ACTIVE"
+  /** Past due but below the configured delinquency DPD threshold (rule loans.delinquency.minDpd). */
+  | "IN_ARREARS"
   | "DELINQUENT"
   | "RESTRUCTURED"
   | "CLOSED"
@@ -420,6 +499,27 @@ export type Repayment = {
   reversal?: { by: string; at: IsoDateTime; reason: string };
 };
 
+/**
+ * A repayment the borrower initiated in the self-service portal. It never posts by itself: operations confirms it
+ * (posting a Repayment through the normal waterfall) or rejects it with a reason.
+ */
+export type PaymentInstruction = {
+  id: string;
+  reference: string;
+  date: IsoDate;
+  amount: Minor;
+  method: string;
+  status: "PENDING" | "CONFIRMED" | "REJECTED";
+  initiatedBy: string;
+  initiatedById: string;
+  initiatedAt: IsoDateTime;
+  decidedBy?: string;
+  decidedAt?: IsoDateTime;
+  /** Set when confirmed: the posted repayment. */
+  repaymentId?: string;
+  rejectionReason?: string;
+};
+
 export type CollectionActivity = {
   id: string;
   channel: string;
@@ -436,6 +536,30 @@ export type PromiseToPay = {
   status: "OPEN" | "KEPT" | "BROKEN";
   createdAt: IsoDateTime;
   createdBy: string;
+};
+
+/** Collections escalation of a loan (level from the escalationLevels lookup). */
+export type Escalation = {
+  id: string;
+  level: string;
+  reason: string;
+  at: IsoDateTime;
+  by: string;
+};
+
+/** One side of a journal entry; `account` is a code from the ledgerAccounts lookup (chart of accounts). */
+export type JournalLine = { account: string; debit: Minor; credit: Minor };
+
+/** Balanced double-entry posting on a loan's ledger (debits = credits). */
+export type JournalEntry = {
+  id: string;
+  date: IsoDate;
+  type: "DISBURSEMENT" | "REPAYMENT" | "REPAYMENT_REVERSAL" | "PENALTY_ASSESSED" | "PENALTY_WAIVER" | "WRITE_OFF" | "OPENING_BALANCE" | "ALLOCATION_ADJUSTMENT" | "RESTRUCTURE" | "SECURITY_DEPOSIT_REFUND";
+  reference?: string;
+  memo: string;
+  lines: JournalLine[];
+  postedBy: string;
+  postedAt: IsoDateTime;
 };
 
 export type Loan = {
@@ -459,6 +583,8 @@ export type Loan = {
   collateral: Collateral[];
   documents: BorrowerDocument[];
   decision?: { by: string; at: IsoDateTime; outcome: "APPROVED" | "REJECTED" | "RETURNED"; reason?: string; notes?: string; conditions?: string };
+  /** Structured approval conditions (one per line of the decision's conditions). */
+  conditions?: ApprovalCondition[];
   disbursement?: { date: IsoDate; channel: string; accountRef: string; reference: string; gross: Minor; fees: Minor; net: Minor; by: string; at: IsoDateTime };
   cancellation?: { by: string; at: IsoDateTime; reason: string };
   writeOff?: { by: string; at: IsoDateTime; reason: string; principal: Minor; interest: Minor; penalty: Minor };
@@ -466,6 +592,12 @@ export type Loan = {
   repayments: Repayment[];
   collections: CollectionActivity[];
   promises: PromiseToPay[];
+  /** Repayments initiated by the borrower in the self-service portal, awaiting confirmation by operations. */
+  paymentInstructions?: PaymentInstruction[];
+  /** Collections escalations, latest first. */
+  escalations?: Escalation[];
+  /** Loan ledger: balanced journal entries for disbursement, repayments, reversals, waivers and write-off. */
+  journal?: JournalEntry[];
   createdAt: IsoDateTime;
   createdBy: string;
   createdById?: string;
@@ -490,6 +622,8 @@ export type LoanMigration = {
   sourceLoanDate: string;
   openingInterestReceivable: Minor;
   instalmentsPaid: number;
+  /** Account officer as written on the register (kept when no user matches it yet). */
+  accountOfficerName?: string;
   /** Data-quality findings raised during import, for the customer to confirm. */
   exceptions: string[];
   importedBy: string;
@@ -550,7 +684,7 @@ export type Investment = {
   createdBy: string;
   approvedAt?: IsoDateTime;
   notes?: string;
-  migration?: { source: string; sourceRow: string; importedAt: IsoDateTime };
+  migration?: { source: string; sourceRow: string; importedAt: IsoDateTime; accountOfficerName?: string };
 };
 
 // ---------------------------------------------------------------------------

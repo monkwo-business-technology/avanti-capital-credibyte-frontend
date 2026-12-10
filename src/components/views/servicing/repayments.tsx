@@ -23,10 +23,12 @@ import {
 } from "@credigit/web-ui";
 
 import { addDays } from "@/lib/domain/dates";
+import { ruleNumber } from "@/lib/domain/rules";
 import { isServicing, positionOf } from "@/lib/domain/commands";
 import type { Repayment } from "@/lib/domain/types";
 import { useCurrentUser, useDb, useFormat, useRun } from "@/lib/store/hooks";
 import { repaymentTones } from "@/lib/ui/status";
+import { PaymentInstructionsQueue } from "./payment-instructions";
 
 type Row = Repayment & { loanId: string; loanRef: string; borrowerName: string; methodLabel: string };
 
@@ -47,7 +49,8 @@ export function RepaymentsView() {
   );
 
   const posted = rows.filter((r) => r.status === "POSTED");
-  const windowStart = addDays(fmt.businessDate, -30);
+  const windowDays = ruleNumber(db.config, "dashboard.repayments.windowDays");
+  const windowStart = addDays(fmt.businessDate, -windowDays);
   const thisMonth = posted.filter((r) => r.date > windowStart && r.date <= fmt.businessDate);
   const sumAlloc = (k: keyof Repayment["allocation"]) => posted.reduce((a, r) => a + r.allocation[k], 0);
 
@@ -104,8 +107,9 @@ export function RepaymentsView() {
           ) : undefined
         }
       />
+      <PaymentInstructionsQueue />
       <Grid columns={{ base: 1, sm: 2, xl: 4 }} gap="medium">
-        <StatCard label="Collected, last 30 days" value={fmt.compact(thisMonth.reduce((a, r) => a + r.amount, 0))} hint={`${thisMonth.length} payment(s)`} icon={<Wallet className="size-5" />} />
+        <StatCard label={`Collected, last ${windowDays} days`} value={fmt.compact(thisMonth.reduce((a, r) => a + r.amount, 0))} hint={`${thisMonth.length} payment(s)`} icon={<Wallet className="size-5" />} />
         <StatCard label="Principal collected" value={fmt.compact(sumAlloc("principal"))} hint="All time" tone="accent" icon={<HandCoins className="size-5" />} />
         <StatCard label="Interest, fees & penalties" value={fmt.compact(sumAlloc("interest") + sumAlloc("fee") + sumAlloc("penalty"))} hint="All time" tone="success" icon={<ReceiptText className="size-5" />} />
         <StatCard label="Reversed payments" value={String(rows.length - posted.length)} hint="Kept on record, excluded from balances" tone="warning" icon={<Undo2 className="size-5" />} />

@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
   Field,
+  Input,
   Modal,
   ModuleHeader,
   RuleRow,
@@ -39,6 +40,14 @@ export function RulesView() {
     return [...map.entries()];
   }, [db.config.rules, query]);
 
+  /** A change awaiting a second administrator (CONFIG_CHANGE request) or scheduled for a later business date. */
+  const pendingChange = (r: BusinessRule): RuleSummary["pending"] => {
+    const req = db.requests.find((q) => q.status === "PENDING" && q.action === "CONFIG_CHANGE" && q.entityId === `rule:${r.key}`);
+    if (req) return { value: (req.payload as { value: RuleValue }).value, requestedBy: req.makerName, requestedAt: fmt.dateTime(req.createdAt), href: "/approvals" };
+    if (r.scheduled) return { value: r.scheduled.value as RuleValue, requestedBy: r.scheduled.requestedBy, requestedAt: `effective ${fmt.date(r.scheduled.effectiveFrom)}` };
+    return undefined;
+  };
+
   const summary = (r: BusinessRule): RuleSummary => ({
     key: r.key,
     label: r.label,
@@ -53,6 +62,7 @@ export function RulesView() {
     source: r.source,
     changedBy: r.changedBy,
     changedAt: r.changedAt ? fmt.dateTime(r.changedAt) : undefined,
+    pending: pendingChange(r),
   });
 
   return (
@@ -61,7 +71,7 @@ export function RulesView() {
         icon={<SlidersHorizontal className="size-6" />}
         eyebrow="Administration"
         title="Business rules"
-        description="Nothing is hard-coded: rates, limits, rounding, recognition bases, security and workflow policies are configured here and take effect immediately. Every change is audited."
+        description="Nothing is hard-coded: rates, limits, rounding, recognition bases, security and workflow policies are configured here, take effect from their effective date and, when configuration dual control is on, after a second administrator approves. Every change is audited."
         actions={<SearchField label="Search rules" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search rules…" />}
       />
       {groups.length === 0 && <Alert tone="info">No rules match your search.</Alert>}
@@ -98,6 +108,7 @@ function RuleEditor({ rule, onClose }: { rule: BusinessRule; onClose: () => void
   const fmt = useFormat();
   const run = useRunStrict();
   const [value, setValue] = useState<RuleValue>(rule.value as RuleValue);
+  const [effectiveFrom, setEffectiveFrom] = useState(fmt.businessDate);
   const [invalid, setInvalid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -120,7 +131,7 @@ function RuleEditor({ rule, onClose }: { rule: BusinessRule; onClose: () => void
             disabled={!!invalid}
             onClick={async () => {
               try {
-                await run("setRule", [rule.key, value as BusinessRule["value"]]);
+                await run("setRule", [rule.key, value as BusinessRule["value"], effectiveFrom > fmt.businessDate ? effectiveFrom : undefined]);
                 onClose();
               } catch (e) {
                 setError(e instanceof Error ? e.message : String(e));
@@ -148,6 +159,14 @@ function RuleEditor({ rule, onClose }: { rule: BusinessRule; onClose: () => void
             onValidityChange={setInvalid}
           />
         </Field>
+        <Field label="Effective from" htmlFor="rule-eff" description="A later date schedules the change; it applies when the business date reaches it.">
+          <Input id="rule-eff" type="date" min={fmt.businessDate} value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} />
+        </Field>
+        {rule.scheduled && (
+          <Alert tone="info">
+            Scheduled: {JSON.stringify(rule.scheduled.value)} from {fmt.date(rule.scheduled.effectiveFrom)} (requested by {rule.scheduled.requestedBy}). Saving replaces it.
+          </Alert>
+        )}
         <p className="font-code text-sm text-fg-subtle">{rule.key}</p>
       </Stack>
     </Modal>

@@ -68,6 +68,8 @@ const categoryLabels: Record<LookupCategory, string> = {
   incomeCategories: "Other income categories",
   fixedAssetCategories: "Fixed asset categories",
   placementInstitutions: "Placement institutions",
+  ledgerAccounts: "Ledger accounts (meta role → posting role)",
+  escalationLevels: "Collections escalation levels",
 };
 
 const roundingOptions: { value: RoundingMode; label: string }[] = [

@@ -3,7 +3,7 @@
  * configuration tables, editable from Administration; nothing here is referenced directly by business logic.
  */
 import { allPermissionKeys } from "../domain/permissions";
-import type { BusinessRule, Config, LoanProduct, LookupItem, Role, User, WorkflowDefinition } from "../domain/types";
+import type { BusinessRule, Config, LoanProduct, LookupItem, NotificationTemplate, Role, User, WorkflowDefinition } from "../domain/types";
 
 const l = (code: string, label: string, meta?: LookupItem["meta"], description?: string): LookupItem => ({ code, label, status: "ACTIVE", meta, description });
 const N = (major: number) => major * 100; // NGN minor units (kobo) for seed values only
@@ -23,7 +23,10 @@ export function seedConfig(businessDate: string): Config {
       minReasonLength: 5,
     },
     lookups: {
-      borrowerTypes: [l("INDIVIDUAL", "Individual", { ageApplies: "true" }), l("BUSINESS", "Business", { ageApplies: "false" })],
+      borrowerTypes: [
+        l("INDIVIDUAL", "Individual", { ageApplies: "true", mandatoryFields: "name,primaryId,dateOfBirth,phone,email,address,monthlyIncome" }),
+        l("BUSINESS", "Business", { ageApplies: "false", operatingTenureApplies: "true", mandatoryFields: "name,primaryId,phone,email,address,monthlyIncome" }),
+      ],
       documentTypes: [
         l("GOV_ID", "Government ID"),
         l("PROOF_INCOME", "Proof of Income"),
@@ -31,6 +34,8 @@ export function seedConfig(businessDate: string): Config {
         l("CAC_CERT", "Certificate of Incorporation"),
         l("BANK_STATEMENT", "Bank Statement (6 months)"),
         l("BOARD_RESOLUTION", "Board Resolution"),
+        l("LOAN_AGREEMENT", "Signed Loan Agreement", undefined, "Loan-specific: executed offer / agreement"),
+        l("GUARANTOR_FORM", "Guarantor Form", undefined, "Loan-specific: guarantor undertaking"),
         l("LOAN_AGREEMENT", "Signed Loan Agreement"),
       ],
       collateralTypes: [l("VEHICLE", "Motor Vehicle"), l("REAL_ESTATE", "Real Estate"), l("EQUIPMENT", "Equipment"), l("CASH_DEPOSIT", "Cash Deposit"), l("GUARANTEE", "Personal Guarantee")],
@@ -62,7 +67,12 @@ export function seedConfig(businessDate: string): Config {
       writeOffReasons: [l("UNCOLLECTIBLE_180", "Uncollectible after 180 DPD"), l("DECEASED", "Borrower deceased"), l("INSOLVENCY", "Borrower insolvent"), l("FRAUD", "Fraud")],
       cancellationReasons: [l("WITHDRAWN", "Borrower withdrew request"), l("DUPLICATE", "Duplicate application"), l("TERMS_DECLINED", "Borrower declined terms")],
       waiverReasons: [l("GOODWILL", "Goodwill / customer retention"), l("SYSTEM_ERROR", "System or posting error"), l("HARDSHIP", "Hardship")],
-      riskTiers: [l("A", "Tier A — Low risk"), l("B", "Tier B — Moderate"), l("C", "Tier C — Elevated"), l("D", "Tier D — High risk")],
+      riskTiers: [
+        l("A", "Tier A — Low risk", { minScore: 700, maxDti: 30 }),
+        l("B", "Tier B — Moderate", { minScore: 640, maxDti: 45 }),
+        l("C", "Tier C — Elevated", { minScore: 580, maxDti: 60 }),
+        l("D", "Tier D — High risk", { minScore: 0 }),
+      ],
       tenorUnits: [l("MONTHS", "Months", { months: 1, aliases: "month,months,mo,mos,mth,mths" }), l("YEARS", "Years", { months: 12, aliases: "year,years,yr,yrs" })],
       investorTypes: [l("INDIVIDUAL", "Individual"), l("CORPORATE", "Corporate")],
       investmentPayoutFrequencies: [l("MONTHLY", "Monthly interest", { months: 1 }), l("QUARTERLY", "Quarterly interest", { months: 3 }), l("AT_MATURITY", "Interest at maturity", { months: 0 })],
@@ -71,6 +81,21 @@ export function seedConfig(businessDate: string): Config {
       incomeCategories: [l("PLACEMENT_INCOME", "Placement incomes"), l("OTHER_INCOME", "Other income")],
       fixedAssetCategories: [l("FURNITURE_EQUIPMENT", "Office furniture & equipment", { usefulLifeMonths: 60 }), l("VEHICLE", "Vehicle", { usefulLifeMonths: 48 })],
       placementInstitutions: [l("TBC", "Institution to be confirmed")],
+      // Loan ledger chart of accounts: meta.role binds each posting role to an account code.
+      ledgerAccounts: [
+        l("1100", "Cash and bank", { role: "CASH" }),
+        l("1200", "Loans and advances (principal)", { role: "LOANS_RECEIVABLE" }),
+        l("1220", "Penalties receivable", { role: "PENALTY_RECEIVABLE" }),
+        l("2100", "Borrower advance credits", { role: "ADVANCE_CREDIT" }),
+        l("2200", "Security deposits held", { role: "SECURITY_DEPOSIT" }),
+        l("4000", "Interest income", { role: "INTEREST_INCOME" }),
+        l("4100", "Fee income", { role: "FEE_INCOME" }),
+        l("4200", "Penalty income", { role: "PENALTY_INCOME" }),
+        l("5100", "Loan write-off expense", { role: "WRITE_OFF_EXPENSE" }),
+        l("5110", "Penalty waivers", { role: "PENALTY_WAIVER_EXPENSE" }),
+        l("3900", "Opening balance equity (migration)", { role: "MIGRATION_EQUITY" }),
+      ],
+      escalationLevels: [l("SUPERVISOR", "Collections supervisor"), l("RECOVERY", "Recovery team"), l("LEGAL", "Legal / external agency")],
     },
     agingBuckets: [
       { code: "CURRENT", label: "Current", minDpd: 0, maxDpd: 0, tone: "success" },
@@ -130,7 +155,45 @@ export function seedConfig(businessDate: string): Config {
         fieldMappings: { identifier: "borrower.primaryId", score: "report.score" },
       },
     ],
+    notificationTemplates: seedNotificationTemplates(),
   };
+}
+
+/** Default notification messages (TD-005); administrators edit them under Administration → Notifications. */
+export function seedNotificationTemplates(): NotificationTemplate[] {
+  const t = (event: string, channel: NotificationTemplate["channel"], audience: NotificationTemplate["audience"], subject: string, body: string): NotificationTemplate => ({ event, channel, audience, enabled: true, subject, body });
+  const sms = (event: string, body: string) => t(event, "SMS", "BORROWER", "", body);
+  return [
+    t("approval.pending", "EMAIL", "STAFF", "Approval needed: {{entityLabel}}", "Hello {{recipientName}},\n\n{{summary}} is waiting for your decision at step \"{{step}}\" (requested by {{makerName}}, due {{dueAt}}).\n\n{{institution}}"),
+    t("loan.approved", "EMAIL", "BORROWER", "Your loan {{loanRef}} has been approved", "Dear {{recipientName}},\n\nYour loan application {{loanRef}} for {{amount}} has been approved.\n\n{{institution}}"),
+    sms("loan.approved", "{{institution}}: your loan {{loanRef}} for {{amount}} has been approved."),
+    t("loan.approved", "EMAIL", "STAFF", "Loan {{loanRef}} approved", "Loan {{loanRef}} for {{borrowerName}} ({{amount}}) has been approved."),
+    t("loan.rejected", "EMAIL", "BORROWER", "Update on your loan application {{loanRef}}", "Dear {{recipientName}},\n\nWe are unable to approve your loan application {{loanRef}}. Reason: {{reason}}.\n\n{{institution}}"),
+    t("loan.rejected", "EMAIL", "STAFF", "Loan {{loanRef}} rejected", "Loan {{loanRef}} for {{borrowerName}} was rejected. Reason: {{reason}}."),
+    t("loan.returned", "EMAIL", "BORROWER", "Your loan application {{loanRef}} needs changes", "Dear {{recipientName}},\n\nYour loan application {{loanRef}} has been returned for modification: {{reason}}.\n\n{{institution}}"),
+    t("loan.returned", "EMAIL", "STAFF", "Loan {{loanRef}} returned for modification", "Loan {{loanRef}} for {{borrowerName}} was returned: {{reason}}."),
+    t("loan.disbursed", "EMAIL", "BORROWER", "Your loan {{loanRef}} has been disbursed", "Dear {{recipientName}},\n\n{{amount}} from loan {{loanRef}} was disbursed on {{date}}.\n\n{{institution}}"),
+    sms("loan.disbursed", "{{institution}}: {{amount}} from loan {{loanRef}} was disbursed on {{date}}."),
+    t("loan.disbursed", "EMAIL", "STAFF", "Loan {{loanRef}} disbursed", "Loan {{loanRef}} for {{borrowerName}} was disbursed on {{date}} ({{amount}} net)."),
+    t("loan.closed", "EMAIL", "BORROWER", "Loan {{loanRef}} fully repaid", "Dear {{recipientName}},\n\nYour loan {{loanRef}} is fully repaid and now closed. Thank you.\n\n{{institution}}"),
+    t("loan.inArrears", "EMAIL", "BORROWER", "Payment overdue on loan {{loanRef}}", "Dear {{recipientName}},\n\nA payment on your loan {{loanRef}} is overdue. Please pay as soon as possible to avoid penalties.\n\n{{institution}}"),
+    sms("loan.inArrears", "{{institution}}: a payment on loan {{loanRef}} is overdue. Please pay to avoid penalties."),
+    t("loan.inArrears", "EMAIL", "STAFF", "Loan {{loanRef}} is in arrears", "Loan {{loanRef}} for {{borrowerName}} is in arrears."),
+    t("loan.delinquent", "EMAIL", "BORROWER", "Loan {{loanRef}} is delinquent", "Dear {{recipientName}},\n\nYour loan {{loanRef}} is now delinquent. Please contact us to arrange payment.\n\n{{institution}}"),
+    sms("loan.delinquent", "{{institution}}: loan {{loanRef}} is delinquent. Please contact us to arrange payment."),
+    t("loan.delinquent", "EMAIL", "STAFF", "Loan {{loanRef}} is delinquent", "Loan {{loanRef}} for {{borrowerName}} has become delinquent."),
+    t("repayment.posted", "EMAIL", "BORROWER", "Payment received on loan {{loanRef}}", "Dear {{recipientName}},\n\nWe received {{amount}} on {{date}} for loan {{loanRef}} (reference {{reference}}).\n\n{{institution}}"),
+    sms("repayment.posted", "{{institution}}: {{amount}} received for loan {{loanRef}} (ref {{reference}})."),
+    t("repayment.reversed", "EMAIL", "BORROWER", "Payment reversed on loan {{loanRef}}", "Dear {{recipientName}},\n\nPayment {{reference}} of {{amount}} on loan {{loanRef}} was reversed: {{reason}}.\n\n{{institution}}"),
+    t("payment.confirmed", "EMAIL", "BORROWER", "Your payment on loan {{loanRef}} was confirmed", "Dear {{recipientName}},\n\nYour reported payment {{reference}} of {{amount}} has been confirmed and posted.\n\n{{institution}}"),
+    t("payment.rejected", "EMAIL", "BORROWER", "Your payment on loan {{loanRef}} could not be confirmed", "Dear {{recipientName}},\n\nYour reported payment {{reference}} of {{amount}} could not be confirmed: {{reason}}.\n\n{{institution}}"),
+    t("promise.broken", "EMAIL", "BORROWER", "Missed promise to pay on loan {{loanRef}}", "Dear {{recipientName}},\n\nThe payment of {{amount}} you promised for {{date}} on loan {{loanRef}} was not received.\n\n{{institution}}"),
+    t("promise.broken", "EMAIL", "STAFF", "Promise to pay broken: {{loanRef}}", "{{borrowerName}} missed the promised payment of {{amount}} due {{date}} on loan {{loanRef}}."),
+    t("user.created", "EMAIL", "STAFF", "Your {{institution}} account", "Hello {{recipientName}},\n\nAn account has been created for you ({{email}}). Your administrator will give you your sign-in details."),
+    t("PASSWORD_RESET_REQUESTED", "EMAIL", "STAFF", "Reset your {{institution}} password", "Hello {{recipientName}},\n\nWe received a request to reset the password for {{email}}. Open this link within {{expiresMinutes}} minutes to choose a new password:\n\n{{resetUrl}}\n\nIf you did not ask for this, ignore this e-mail; your password stays the same.\n\n{{institution}}"),
+    t("PASSWORD_RESET_REQUESTED", "EMAIL", "BORROWER", "Reset your {{institution}} password", "Dear {{recipientName}},\n\nWe received a request to reset the password for {{email}}. Open this link within {{expiresMinutes}} minutes to choose a new password:\n\n{{resetUrl}}\n\nIf you did not ask for this, ignore this e-mail; your password stays the same.\n\n{{institution}}"),
+    t("user.created", "EMAIL", "BORROWER", "Your {{institution}} self-service account", "Dear {{recipientName}},\n\nA self-service account has been created for you ({{email}}). We will send your sign-in details separately."),
+  ];
 }
 
 const view = ["dashboard.view", "borrowers.view", "applications.view", "collections.view", "reports.view", "products.view"];
@@ -150,7 +213,7 @@ export function seedRoles(): Role[] {
       id: "role_lo",
       name: "Loan Officer",
       description: "Onboards borrowers, captures applications, verifies documents and runs eligibility checks.",
-      permissions: [...view, "borrowers.create", "borrowers.documents.upload", "borrowers.kyc.verify", "applications.create", "applications.collateral.manage", "bureau.check", "applications.review", "waivers.request", "collections.manage", "approvals.view"],
+      permissions: [...view, "borrowers.create", "borrowers.edit", "borrowers.documents.upload", "borrowers.kyc.verify", "applications.create", "applications.collateral.manage", "bureau.check", "applications.review", "waivers.request", "collections.manage", "approvals.view"],
       approvalLimit: null,
       status: "ACTIVE",
     },
@@ -158,7 +221,7 @@ export function seedRoles(): Role[] {
       id: "role_ca",
       name: "Credit Analyst",
       description: "Underwrites applications, runs bureau checks and approves within authority limits.",
-      permissions: [...view, "applications.review", "applications.approve", "applications.eligibility.override", "applications.collateral.manage", "bureau.check", "approvals.view", "audit.view"],
+      permissions: [...view, "applications.review", "applications.approve", "applications.eligibility.override", "applications.collateral.manage", "bureau.check", "borrowers.riskTier.override", "approvals.view", "audit.view"],
       approvalLimit: N(500_000),
       status: "ACTIVE",
     },
@@ -166,7 +229,7 @@ export function seedRoles(): Role[] {
       id: "role_hoc",
       name: "Head of Credit",
       description: "Senior credit authority for larger exposures and restructuring.",
-      permissions: [...view, "applications.review", "applications.approve", "applications.eligibility.override", "bureau.check", "loans.restructure", "approvals.view", "approvals.decide", "audit.view", "investments.view", "finance.view"],
+      permissions: [...view, "applications.review", "applications.approve", "applications.eligibility.override", "bureau.check", "borrowers.riskTier.override", "loans.restructure", "approvals.view", "approvals.decide", "audit.view", "investments.view", "finance.view"],
       approvalLimit: N(5_000_000),
       status: "ACTIVE",
     },
@@ -190,31 +253,28 @@ export function seedRoles(): Role[] {
       id: "role_ao",
       name: "Account Officer",
       description: "Relationship manager for borrowers and investors: originates loans, books investments, follows up repayments.",
-      permissions: [...view, "borrowers.create", "borrowers.documents.upload", "applications.create", "applications.collateral.manage", "bureau.check", "collections.manage", "waivers.request", "investments.view", "investments.manage", "approvals.view"],
+      permissions: [...view, "borrowers.create", "borrowers.edit", "borrowers.documents.upload", "applications.create", "applications.collateral.manage", "bureau.check", "collections.manage", "waivers.request", "investments.view", "investments.manage", "approvals.view"],
       approvalLimit: null,
       status: "ACTIVE",
     },
     { id: "role_aud", name: "Auditor / Management", description: "Read-only access to dashboards, reports, ledgers and audit trails.", permissions: [...view, "approvals.view", "audit.view", "investments.view", "finance.view"], approvalLimit: null, status: "ACTIVE" },
+    {
+      id: "role_borrower",
+      name: "Borrower",
+      description: "Self-service for a borrower's own record: apply for loans, upload documents, view loans and initiate repayments.",
+      permissions: ["portal.access", "portal.applications.create", "portal.documents.upload", "portal.repayments.initiate"],
+      approvalLimit: null,
+      status: "ACTIVE",
+    },
   ];
 }
 
+/**
+ * The only account the application seeds: the System Administrator, who creates every other account. Its name and
+ * email come from the environment when the database is migrated (SEED_ADMIN_NAME / SEED_ADMIN_EMAIL).
+ */
 export function seedUsers(): User[] {
-  return [
-    { id: "u_sys", name: "System Admin", email: "sysadmin@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_sysadmin", status: "ACTIVE" },
-    { id: "u_admin", name: "Adaeze Okafor", email: "adaeze.okafor@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_admin", status: "ACTIVE" },
-    { id: "u_admin2", name: "Segun Lawal", email: "segun.lawal@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_admin", status: "ACTIVE" },
-    { id: "u_lo", name: "Tunde Bakare", email: "tunde.bakare@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_lo", status: "ACTIVE" },
-    { id: "u_lo2", name: "Chiamaka Eze", email: "chiamaka.eze@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_lo", status: "ACTIVE" },
-    { id: "u_ca", name: "Ibrahim Musa", email: "ibrahim.musa@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_ca", status: "ACTIVE" },
-    { id: "u_hoc", name: "Funmi Adeyemi", email: "funmi.adeyemi@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_hoc", status: "ACTIVE" },
-    { id: "u_ops", name: "Emeka Nwosu", email: "emeka.nwosu@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_ops", status: "ACTIVE" },
-    { id: "u_col", name: "Zainab Bello", email: "zainab.bello@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_col", status: "ACTIVE" },
-    { id: "u_aud", name: "Grace Olatunji", email: "grace.olatunji@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_aud", status: "ACTIVE" },
-    // Account officers named on the loan and investment registers (aliases match the register's "account officer user").
-    { id: "u_sheriff", name: "Sheriff", alias: "SHERIFF", email: "sheriff@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_ao", status: "ACTIVE" },
-    { id: "u_seun", name: "Seun", alias: "SEUN", email: "seun@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_ao", status: "ACTIVE" },
-    { id: "u_akinpelu", name: "Akinpelu", alias: "AKINPELU", email: "akinpelu@avanti.example", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_ao", status: "ACTIVE" },
-  ];
+  return [{ id: "u_sys", name: "System Administrator", email: "", authProviders: ["LOCAL", "MICROSOFT"], roleId: "role_sysadmin", status: "ACTIVE" }];
 }
 
 const baseEligibility = {
@@ -244,6 +304,7 @@ export function seedProducts(now: string, effectiveFrom: string): LoanProduct[] 
       tenureMin: 3,
       tenureMax: 24,
       frequency: "MONTHLY",
+      tenureUnit: "MONTHS",
       interestMethod: "REDUCING_BALANCE",
       annualRate: 18,
       gracePeriodDays: 3,
@@ -268,6 +329,7 @@ export function seedProducts(now: string, effectiveFrom: string): LoanProduct[] 
       tenureMin: 3,
       tenureMax: 12,
       frequency: "MONTHLY",
+      tenureUnit: "MONTHS",
       interestMethod: "FLAT",
       annualRate: 24,
       gracePeriodDays: 5,
@@ -295,6 +357,7 @@ export function seedProducts(now: string, effectiveFrom: string): LoanProduct[] 
       tenureMin: 1,
       tenureMax: 6,
       frequency: "MONTHLY",
+      tenureUnit: "MONTHS",
       interestMethod: "REDUCING_BALANCE",
       annualRate: 30,
       gracePeriodDays: 0,
@@ -319,6 +382,7 @@ export function seedProducts(now: string, effectiveFrom: string): LoanProduct[] 
       tenureMin: 1,
       tenureMax: 12,
       frequency: "MONTHLY",
+      tenureUnit: "MONTHS",
       interestMethod: "FLAT",
       annualRate: 60,
       annualRateMin: 48,
@@ -384,7 +448,7 @@ export function seedWorkflows(): WorkflowDefinition[] {
     wf("RESTRUCTURE", "Loan restructuring", "New schedules take effect after Head of Credit approval.", true, [step("hoc", "Head of Credit approval", ["role_hoc", "role_sysadmin"], 48)]),
     wf("REPAYMENT_REVERSAL", "Repayment reversal", "Reversals need a second Operations approver when enabled.", false, [step("ops", "Operations approval", ["role_ops", "role_hoc"], 24)]),
     wf("DISBURSEMENT", "Disbursement", "Funds are released after Treasury approval when enabled.", false, [step("treasury", "Treasury approval", ["role_ops", "role_sysadmin"], 8)]),
-    wf("CONFIG_CHANGE", "Rule change", "Dual control for rule changes when enabled.", false, [step("admin", "Administrator approval", ["role_admin", "role_sysadmin"], 24)]),
+    wf("CONFIG_CHANGE", "Configuration change", "A second administrator approves changes to rules, products in use, roles and limits, lookups, bureau and KYC settings, and approval workflows.", true, [step("admin", "Administrator approval", ["role_admin", "role_sysadmin"], 24)]),
     wf("INVESTMENT_BOOKING", "Investment booking", "Treasury confirms receipt of funds; large placements also need the Managing Director.", true, [
       step("treasury", "Treasury review", ["role_ops", "role_sysadmin"], 24),
       step("md", "Managing Director approval", ["role_sysadmin"], 48, "amount > 50000000"),
@@ -403,6 +467,7 @@ export function seedRules(): BusinessRule[] {
   const r = (key: string, group: string, label: string, description: string, type: BusinessRule["type"], value: BusinessRule["value"], extra: Partial<BusinessRule> = {}): BusinessRule => ({ key, group, label, description, type, value, defaultValue: value, ...extra });
   return [
     // Finance & statements
+    r("finance.interest.dayCount", "Finance", "Interest day-count basis", "How an annual rate converts to a month's interest in finance statements and registers.", "enum", "30_360", { options: enumOpts(["30_360", "30/360 (annual rate ÷ 12)"], ["ACTUAL_365", "Actual/365 (days in month ÷ 365)"], ["ACTUAL_360", "Actual/360 (days in month ÷ 360)"]) }),
     r("finance.revenue.recognition", "Finance", "Interest income recognition", "How loan interest is recognised in a monthly income statement.", "enum", "MONTHLY_CONTRACTUAL", { options: enumOpts(["MONTHLY_CONTRACTUAL", "Monthly contractual interest on loans outstanding"], ["INSTALMENT_DUE", "Interest of instalments falling due in the month"]), source: "Sample statement: gross revenue = sum of monthly loan interest" }),
     r("finance.loanProvision.rate", "Finance", "Loan loss provision rate", "Provision charged each period, as a percentage of the provision basis.", "percent", 10, { min: 0, max: 100, source: "Sample statement: 715,499.90 = 10% of gross income" }),
     r("finance.loanProvision.basis", "Finance", "Loan loss provision basis", "Amount the provision rate is applied to.", "enum", "GROSS_INCOME", { options: enumOpts(["GROSS_INCOME", "Gross income"], ["LOANS_AND_ADVANCES", "Loans & advances"], ["OVERDUE_BALANCE", "Overdue loan balances"]) }),
@@ -428,10 +493,17 @@ export function seedRules(): BusinessRule[] {
     r("loans.securityDeposit.refundBeforeClosure", "Loans", "Refund deposit before closure", "Allow refunding a held deposit while the loan is still running.", "boolean", false),
     r("loans.register.instalmentRoundingIncrement", "Loans", "Register instalment rounding increment", "Instalment shown on the loan portfolio register is rounded to this many minor units (100 = whole naira).", "number", 100, { min: 1, source: "Loan register shows 14,083,333.33 as 14,083,334.00" }),
     r("loans.register.instalmentRoundingMode", "Loans", "Register instalment rounding mode", "Rounding direction for the register instalment.", "enum", "UP", { options: enumOpts(["UP", "Up"], ["HALF_UP", "Half up"], ["HALF_EVEN", "Half even"], ["DOWN", "Down"]) }),
+    r("loans.delinquency.minDpd", "Loans", "Delinquency threshold (DPD)", "Days past due (after the grace period) at which an overdue loan becomes Delinquent. Loans past a due date but below this threshold are In Arrears.", "number", 1, { min: 0, unit: "days" }),
     r("loans.securityDeposit.applyPaymentMethod", "Loans", "Deposit application payment method", "Payment method code used when a deposit is applied to a loan balance.", "text", "SECURITY_DEPOSIT"),
+    // Borrowers & KYC
+    r("kyc.sod.uploaderCannotVerify", "Borrowers & KYC", "Uploader cannot verify", "The user who uploaded a KYC document cannot verify or reject it.", "boolean", true, { source: "PRD 3.3" }),
+    r("documents.maxSizeBytes", "Borrowers & KYC", "Maximum document size", "Largest file accepted for KYC and loan documents, in bytes.", "number", 10 * 1024 * 1024, { min: 1, unit: "bytes" }),
+    r("documents.allowedContentTypes", "Borrowers & KYC", "Accepted document file types", "Content types accepted for uploaded KYC and loan documents.", "list", ["application/pdf", "image/jpeg", "image/png"]),
     // Approval workflow
-    r("workflow.sod.makerCannotApprove", "Approval workflow", "Initiator cannot approve", "The user who initiated a request cannot decide any of its steps.", "boolean", true, { source: "PRD 3.3" }),
     r("workflow.sod.oneDecisionPerUser", "Approval workflow", "One decision per user", "A user may decide only one step of the same request.", "boolean", true),
+    r("notifications.maxAttempts", "Notifications", "Delivery attempts", "Times an e-mail or SMS is tried before it is marked failed.", "number", 5, { min: 1 }),
+    r("notifications.retryBackoffMinutes", "Notifications", "Retry delay", "Minutes to wait after a failed delivery, multiplied by the attempt number.", "number", 5, { min: 0, unit: "minutes" }),
+    r("workflow.defaultSlaHours", "Approval workflow", "Default step SLA (hours)", "SLA for an approval step when its workflow defines none (requests created before multi-step workflows).", "number", 24, { min: 1, unit: "hours" }),
     r("workflow.sla.warnWithin", "Approval workflow", "SLA warning threshold", "Requests turn amber when their step is due within this time.", "duration", { amount: 4, unit: "hours" }),
     // Identity & access
     r("auth.local.enabled", "Identity & access", "Email and password sign-in", "Allow sign-in with email and password.", "boolean", true),
@@ -446,9 +518,20 @@ export function seedRules(): BusinessRule[] {
     r("auth.lockout.duration", "Identity & access", "Lockout duration", "How long a locked account stays locked.", "duration", { amount: 30, unit: "minutes" }),
     r("auth.session.duration", "Identity & access", "Session duration", "How long a sign-in stays valid.", "duration", { amount: 8, unit: "hours" }),
     r("auth.password.changeOnFirstSignIn", "Identity & access", "Change initial password", "Users must change an administrator-issued password at first sign-in.", "boolean", true),
+    r("auth.mfa.enforced", "Identity & access", "Require two-factor authentication", "Users who sign in with email and password must set up an authenticator app and enter a code at every sign-in.", "boolean", true),
+    r("auth.mfa.tokenTtlSeconds", "Identity & access", "Two-factor code window", "How long after the password step the authenticator code may be entered.", "number", 300, { min: 30, unit: "seconds" }),
+    r("auth.passwordReset.ttlMinutes", "Identity & access", "Password reset link validity", "How long an e-mailed password reset link stays valid.", "number", 30, { min: 5, unit: "minutes" }),
+    r("auth.passwordReset.maxPerHour", "Identity & access", "Password reset requests per hour", "Maximum reset links per account and per network address in an hour.", "number", 5, { min: 1 }),
+    r("roles.superuserRole", "Identity & access", "Superuser role", "Role that always holds every permission and cannot be deactivated (role ID).", "text", "role_sysadmin"),
+    // Dashboards
+    r("dashboard.repayments.windowDays", "Dashboards", "Repayments summary window", "Repayments posted in this many days up to the business date count towards the summary tiles.", "number", 30, { min: 1, unit: "days" }),
+    r("dashboard.disbursements.windowDays", "Dashboards", "Disbursements summary window", "Disbursements in this many days up to the business date count towards the summary tiles.", "number", 90, { min: 1, unit: "days" }),
+    r("dashboard.investments.payoutWindowDays", "Dashboards", "Upcoming payouts window", "Investment payouts due within this many days are shown as upcoming.", "number", 30, { min: 1, unit: "days" }),
+    r("dashboard.investments.maturityWindowDays", "Dashboards", "Upcoming maturities window", "Investments maturing within this many days are shown as maturing soon.", "number", 90, { min: 1, unit: "days" }),
     // API & data
     r("api.list.defaultPageSize", "System", "Default list page size", "Records returned per page when a client does not ask for a size.", "number", 200, { min: 1 }),
     r("api.list.maxPageSize", "System", "Maximum list page size", "Upper bound on records returned per page.", "number", 1000, { min: 1 }),
+    r("api.snapshot.auditLimit", "System", "Audit entries in the browser snapshot", "Most recent audit entries sent with the signed-in user's snapshot; older entries are paged through the audit trail endpoint.", "number", 2000, { min: 1 }),
     // Migration
     r("migration.tolerance", "Migration", "Reconciliation tolerance", "Differences up to this amount (minor units) are treated as rounding when checking legacy registers.", "money", 100, { min: 0 }),
     r("migration.performingStatusLabel", "Migration", "Performing status label", "Register status text that means the loan is performing.", "text", "ok"),

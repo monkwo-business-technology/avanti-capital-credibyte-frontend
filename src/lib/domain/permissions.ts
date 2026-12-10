@@ -2,6 +2,9 @@
  * Permission catalogue: every guarded action in the application. Which roles hold which permission
  * (and their approval limits) is configuration (see Roles & Permissions), never code.
  */
+import { ruleText } from "./rules";
+import type { Config } from "./types";
+
 export const permissionModules = [
   { id: "dashboard", label: "Dashboard" },
   { id: "borrowers", label: "Borrowers & KYC" },
@@ -14,12 +17,15 @@ export const permissionModules = [
   { id: "investments", label: "Investments" },
   { id: "finance", label: "Finance & statements" },
   { id: "admin", label: "Administration" },
+  { id: "portal", label: "Borrower self-service" },
 ] as const;
 
 export const permissions = [
   { key: "dashboard.view", label: "View dashboard", module: "dashboard", level: "view" },
   { key: "borrowers.view", label: "View borrowers", module: "borrowers", level: "view" },
   { key: "borrowers.create", label: "Register borrowers", module: "borrowers", level: "edit" },
+  { key: "borrowers.edit", label: "Edit borrower profiles", module: "borrowers", level: "edit" },
+  { key: "borrowers.riskTier.override", label: "Override borrower risk tier", module: "borrowers", level: "edit", sensitive: true },
   { key: "borrowers.documents.upload", label: "Upload KYC documents", module: "borrowers", level: "edit" },
   { key: "borrowers.kyc.verify", label: "Verify KYC documents", module: "borrowers", level: "edit", sensitive: true },
   { key: "applications.view", label: "View applications and loans", module: "origination", level: "view" },
@@ -58,8 +64,18 @@ export const permissions = [
   { key: "roles.manage", label: "Manage roles, permissions and limits", module: "admin", level: "edit", sensitive: true },
   { key: "users.manage", label: "Manage users", module: "admin", level: "edit", sensitive: true },
   { key: "brand.manage", label: "Manage brand settings", module: "admin", level: "edit" },
+  // Borrower self-service: only effective for sign-ins linked to a borrower record, and only for that record.
+  { key: "portal.access", label: "Use the borrower self-service portal", module: "portal", level: "view" },
+  { key: "portal.applications.create", label: "Apply for loans (own record)", module: "portal", level: "edit" },
+  { key: "portal.documents.upload", label: "Upload KYC documents (own record)", module: "portal", level: "edit" },
+  { key: "portal.repayments.initiate", label: "Initiate repayments (own loans)", module: "portal", level: "edit" },
 ] as const;
 
 export type PermissionKey = (typeof permissions)[number]["key"];
 
 export const allPermissionKeys: string[] = permissions.map((p) => p.key);
+
+/** The role that always holds every permission and cannot be deactivated (rule roles.superuserRole). */
+export function superuserRoleId(config: Config): string {
+  return ruleText(config, "roles.superuserRole");
+}

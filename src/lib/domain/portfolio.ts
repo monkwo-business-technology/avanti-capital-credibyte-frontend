@@ -1,4 +1,4 @@
-import { agingBucketFor, isServicing, positionOf } from "./commands";
+import { agingBucketFor, formatMoney, isServicing, positionOf } from "./commands";
 import type { Db, Loan, Minor } from "./types";
 
 export type BucketSummary = { code: string; label: string; tone: string; count: number; principal: Minor; overdue: Minor };
@@ -93,7 +93,8 @@ export function portfolioSummary(db: Db): PortfolioSummary {
   };
 }
 
-export type StatementLine = { date: string; description: string; debit: Minor; credit: Minor; balance: Minor; kind: string; reference?: string; reversed?: boolean };
+/** `scheduled` is set on SCHEDULED memo lines (the installment amount falling due); memo lines do not move the balance. */
+export type StatementLine = { date: string; description: string; debit: Minor; credit: Minor; balance: Minor; kind: string; reference?: string; reversed?: boolean; scheduled?: Minor };
 
 /** Chronological loan statement with running balance (PRD 8.1.1). */
 export function loanStatement(db: Db, loan: Loan, from?: string, to?: string): StatementLine[] {
@@ -102,9 +103,11 @@ export function loanStatement(db: Db, loan: Loan, from?: string, to?: string): S
     // Migrated loans start from the opening position taken over at cut-over.
     const m = loan.migration;
     lines.push({ date: m.cutoverDate, description: `Opening balance (migrated from ${m.source}, row ${m.sourceRow})`, debit: m.sourceLoanBalance, credit: 0, kind: "DISBURSEMENT" });
-    const opening = loan.schedules.find((s) => s.version === 2);
+    // The opening position is the schedule that starts at the cut-over date (the original contract is kept for reference only).
+    const opening = loan.schedules.find((s) => s.startDate === m.cutoverDate && s.version > 0);
     for (const i of opening?.installments ?? []) {
       if (i.no === 0 || i.dueDate <= m.cutoverDate || i.dueDate > db.config.settings.businessDate) continue;
+      lines.push({ date: i.dueDate, description: `Scheduled installment #${i.no} — principal ${formatMoney(db.config, i.principal)}, interest ${formatMoney(db.config, i.interest)}`, debit: 0, credit: 0, kind: "SCHEDULED", scheduled: i.principal + i.interest + i.fee });
       if (i.interest > 0) lines.push({ date: i.dueDate, description: `Interest due — installment #${i.no}`, debit: i.interest, credit: 0, kind: "INTEREST" });
       if (i.penaltyAssessedOn && i.penalty > 0) lines.push({ date: i.penaltyAssessedOn, description: `Late penalty — installment #${i.no}`, debit: i.penalty, credit: 0, kind: "PENALTY" });
     }
@@ -118,6 +121,7 @@ export function loanStatement(db: Db, loan: Loan, from?: string, to?: string): S
     for (const i of s.installments) {
       if (i.dueDate > cutoff) continue;
       if (next && i.dueDate > next.startDate) continue;
+      lines.push({ date: i.dueDate, description: `Scheduled installment #${i.no}${s.version > 1 ? ` (schedule v${s.version})` : ""} — principal ${formatMoney(db.config, i.principal)}, interest ${formatMoney(db.config, i.interest)}${i.fee ? `, fee ${formatMoney(db.config, i.fee)}` : ""}`, debit: 0, credit: 0, kind: "SCHEDULED", scheduled: i.principal + i.interest + i.fee });
       if (i.interest > 0) lines.push({ date: i.dueDate, description: `Interest due — installment #${i.no}${s.version > 1 ? ` (schedule v${s.version})` : ""}`, debit: i.interest, credit: 0, kind: "INTEREST" });
       if (i.fee > 0) lines.push({ date: i.dueDate, description: `Fee due — installment #${i.no}`, debit: i.fee, credit: 0, kind: "FEE" });
       if (i.penaltyAssessedOn && i.penalty > 0) lines.push({ date: i.penaltyAssessedOn, description: `Late penalty — installment #${i.no}`, debit: i.penalty, credit: 0, kind: "PENALTY" });
@@ -134,7 +138,7 @@ export function loanStatement(db: Db, loan: Loan, from?: string, to?: string): S
     const w = loan.writeOff;
     lines.push({ date: w.at.slice(0, 10), description: `Write-off — ${w.reason}`, debit: 0, credit: w.principal + w.interest + w.penalty, kind: "WRITE_OFF" });
   }
-  const order: Record<string, number> = { DISBURSEMENT: 0, INTEREST: 1, FEE: 2, PENALTY: 3, WAIVER: 4, REPAYMENT: 5, REVERSAL: 6, WRITE_OFF: 7 };
+  const order: Record<string, number> = { DISBURSEMENT: 0, SCHEDULED: 1, INTEREST: 2, FEE: 3, PENALTY: 4, WAIVER: 5, REPAYMENT: 6, REVERSAL: 7, WRITE_OFF: 8 };
   lines.sort((a, b) => (a.date === b.date ? order[a.kind] - order[b.kind] : a.date.localeCompare(b.date)));
   let balance = 0;
   const out: StatementLine[] = [];

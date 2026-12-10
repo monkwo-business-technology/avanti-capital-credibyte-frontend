@@ -4,6 +4,8 @@
  * backend executes the same function from this registry (`POST /api/v1/commands/:name`).
  */
 import * as cmd from "./commands";
+import * as identity from "./identity";
+import * as portal from "./portal";
 import * as tr from "./treasury";
 
 function runEligibility(ctx: cmd.Ctx, loanId: string, opts: { forceFreshBureau?: boolean } = {}): cmd.CommandResult {
@@ -26,6 +28,8 @@ export const commandRegistry = {
   createBorrower: cmd.createBorrower,
   uploadBorrowerDocument: cmd.uploadBorrowerDocument,
   setDocumentStatus: cmd.setDocumentStatus,
+  updateBorrower: cmd.updateBorrower,
+  overrideRiskTier: cmd.overrideRiskTier,
   bureauCheck,
   // Products
   saveProduct: cmd.saveProduct,
@@ -40,6 +44,11 @@ export const commandRegistry = {
   addCollateral: cmd.addCollateral,
   setCollateralVerification: cmd.setCollateralVerification,
   decideApplication: cmd.decideApplication,
+  updateApplication: cmd.updateApplication,
+  uploadLoanDocument: cmd.uploadLoanDocument,
+  setLoanDocumentStatus: cmd.setLoanDocumentStatus,
+  retryBureauCheck: cmd.retryBureauCheck,
+  satisfyApprovalCondition: cmd.satisfyApprovalCondition,
   // Disbursement & servicing
   disburse: cmd.disburse,
   cancelLoan: cmd.cancelLoan,
@@ -48,6 +57,7 @@ export const commandRegistry = {
   requestPenaltyWaiver: cmd.requestPenaltyWaiver,
   logCollectionActivity: cmd.logCollectionActivity,
   recordPromise: cmd.recordPromise,
+  escalateLoan: cmd.escalateLoan,
   restructureLoan: cmd.restructureLoan,
   writeOffLoan: cmd.writeOffLoan,
   evaluateDelinquency,
@@ -64,8 +74,13 @@ export const commandRegistry = {
   saveWorkflow: cmd.saveWorkflow,
   setRule: cmd.setRule,
   saveKycRequirement: cmd.saveKycRequirement,
+  saveNotificationTemplate: cmd.saveNotificationTemplate,
   saveBureauProfile: cmd.saveBureauProfile,
   saveRole: cmd.saveRole,
+  // Users
+  createUser: identity.createUser,
+  updateUser: identity.updateUser,
+  setUserStatus: identity.setUserStatus,
   // Investments
   createInvestor: tr.createInvestor,
   bookInvestment: tr.bookInvestment,
@@ -82,6 +97,13 @@ export const commandRegistry = {
   // Migration
   importLegacyLoan: tr.importLegacyLoan,
   importLegacyInvestment: tr.importLegacyInvestment,
+  // Borrower self-service (own record only) and the operations side of borrower-initiated payments
+  portalCreateApplication: portal.portalCreateApplication,
+  portalSubmitApplication: portal.portalSubmitApplication,
+  portalUploadDocument: portal.portalUploadDocument,
+  initiateRepayment: portal.initiateRepayment,
+  confirmPaymentInstruction: portal.confirmPaymentInstruction,
+  rejectPaymentInstruction: portal.rejectPaymentInstruction,
 } as const;
 
 export type CommandRegistry = typeof commandRegistry;

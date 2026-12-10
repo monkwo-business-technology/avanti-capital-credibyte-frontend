@@ -24,6 +24,7 @@ import {
 } from "@credigit/web-ui";
 
 import type { WorkflowDefinition } from "@/lib/domain/types";
+import { eligibleApprovers, MIN_DISTINCT_APPROVERS } from "@/lib/domain/identity";
 import { validateWorkflow } from "@/lib/domain/workflow";
 import { useCurrentUser, useDb, useFormat, useRun, useRunStrict } from "@/lib/store/hooks";
 
@@ -45,6 +46,15 @@ export function WorkflowsView() {
         title="Approval workflows"
         description="Every operation that needs approval is routed through its workflow. Steps whose condition is false are skipped; running requests keep the version they started with."
       />
+      {db.config.workflows
+        .filter((w) => w.enabled && w.action === "CONFIG_CHANGE")
+        .map((w) => ({ w, count: eligibleApprovers(db, w.action).length }))
+        .filter(({ count }) => count < MIN_DISTINCT_APPROVERS)
+        .map(({ w, count }) => (
+          <Alert key={w.id} tone="warning" title={`${w.name}: not enough approvers`}>
+            {`Only ${count} active user(s) hold an approver role of this workflow; at least ${MIN_DISTINCT_APPROVERS} are needed so changes can be approved by a second person. Add an approver or changes will stay pending.`}
+          </Alert>
+        ))}
       <Alert tone="info" title="Conditions">
         {`Write conditions such as "amount > 500000" (amounts in major currency units, ${fmt.currencyCode}), "tenure >= 12" or "tenorMonths > 6"; combine with "and" / "or".`}
       </Alert>

@@ -13,6 +13,7 @@ import {
   HandCoins,
   Landmark,
   PhoneCall,
+  Pencil,
   PlayCircle,
   ReceiptText,
   RefreshCcw,
@@ -50,9 +51,10 @@ import {
   WriteOffDialog,
 } from "./loan-dialogs";
 import { loanExtraTabs } from "./loan-extras";
+import { ApprovalConditionsPanel, BureauRetryAlert, EditApplicationDialog, LoanDocumentsTab } from "./loan-origination";
 import { AuditTab, CollateralTab, CollectionsTab, EligibilityTab, OverviewTab, RepaymentsTab, ScheduleTab, StatementTab } from "./loan-tabs";
 
-type DialogId = "decision" | "signoff" | "disburse" | "cancel" | "repay" | "payoff" | "waiver" | "restructure" | "writeoff" | "collect" | null;
+type DialogId = "edit" | "decision" | "signoff" | "disburse" | "cancel" | "repay" | "payoff" | "waiver" | "restructure" | "writeoff" | "collect" | null;
 
 export function LoanDetailView({ id }: { id: string }) {
   const db = useDb();
@@ -91,6 +93,12 @@ function LoanDetail({ loan }: { loan: Loan }) {
   const more: MenuItem[] = [];
 
   if (s === "DRAFT" || s === "RETURNED") {
+    if (can("applications.create"))
+      actions.push(
+        <Button key="edit" variant="secondary" iconBefore={<Pencil className="size-4" />} onClick={open("edit")}>
+          Edit application
+        </Button>,
+      );
     if (can("applications.create"))
       actions.push(
         <Button key="submit" iconBefore={<Send className="size-4" />} onClick={() => void run("submitApplication", [loan.id])}>
@@ -208,6 +216,7 @@ function LoanDetail({ loan }: { loan: Loan }) {
     { id: "overview", label: "Overview", content: <OverviewTab loan={loan} /> },
     { id: "eligibility", label: "Eligibility & bureau", content: <EligibilityTab loan={loan} /> },
     { id: "collateral", label: "Collateral", badge: loan.collateral.length || undefined, content: <CollateralTab loan={loan} /> },
+    { id: "documents", label: "Documents", badge: loan.documents.filter((d) => d.status === "PENDING").length || undefined, content: <LoanDocumentsTab loan={loan} /> },
     { id: "schedule", label: preDisbursement ? "Schedule preview" : "Schedule", content: <ScheduleTab loan={loan} /> },
     ...(!preDisbursement
       ? [
@@ -258,6 +267,8 @@ function LoanDetail({ loan }: { loan: Loan }) {
           {loan.decision.reason}
         </Alert>
       )}
+      <BureauRetryAlert loan={loan} />
+      <ApprovalConditionsPanel loan={loan} />
       {readiness.length > 0 && (
         <ChecklistPanel
           title="Disbursement readiness"
@@ -284,6 +295,7 @@ function LoanDetail({ loan }: { loan: Loan }) {
       {dialog === "waiver" && <WaiverDialog loan={loan} open onOpenChange={(o) => !o && setDialog(null)} />}
       {dialog === "restructure" && <RestructureDialog loan={loan} open onOpenChange={(o) => !o && setDialog(null)} />}
       {dialog === "writeoff" && <WriteOffDialog loan={loan} open onOpenChange={(o) => !o && setDialog(null)} />}
+      {dialog === "edit" && <EditApplicationDialog loan={loan} open onOpenChange={(o) => !o && setDialog(null)} />}
       {dialog === "collect" && <CollectionDialog loan={loan} open onOpenChange={(o) => !o && setDialog(null)} />}
     </div>
   );

@@ -306,7 +306,7 @@ export function FixedAssetsView() {
   const run = useRunStrict();
   const [adding, setAdding] = useState(false);
   const [disposing, setDisposing] = useState<FixedAsset | null>(null);
-  const rows: AssetRow[] = useMemo(() => db.fixedAssets.map((a) => ({ ...a, ...assetDepreciation(a, fmt.businessDate), nbv: assetDepreciation(a, fmt.businessDate).netBookValue })), [db.fixedAssets, fmt.businessDate]);
+  const rows: AssetRow[] = useMemo(() => db.fixedAssets.map((a) => ({ ...a, ...assetDepreciation(a, fmt.businessDate, db.config), nbv: assetDepreciation(a, fmt.businessDate, db.config).netBookValue })), [db.fixedAssets, db.config, fmt.businessDate]);
   const inUse = rows.filter((r) => r.status === "IN_USE");
   const columns: DataTableColumn<AssetRow>[] = [
     {

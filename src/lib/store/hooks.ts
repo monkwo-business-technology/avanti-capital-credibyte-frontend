@@ -3,12 +3,13 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useToast } from "@credigit/web-ui";
 
-import { DomainError, formatMoney, hasPermission, lookupLabel, roleOf, type CommandResult, type Ctx } from "../domain/commands";
+import { DomainError, formatMoney, hasPermission, isLookupEffective, lookupLabel, roleOf, type CommandResult } from "../domain/commands";
 import type { Db, LookupCategory, Minor } from "../domain/types";
 import { appConfig } from "../app-config";
 import { dbStore, type SnapshotStatus } from "./store";
-import { isApiMode, notifySession, readApiSession, subscribeSession, writeApiSession, type ApiSession } from "../api/session";
-import { dataSource } from "./data-source";
+import { readApiSession, subscribeSession, writeApiSession, type ApiSession } from "../api/session";
+import { executeCommand } from "./data-source";
+import { uploadDocumentFile, type DocumentTarget } from "../api/documents";
 import type { CommandArgs, CommandName, CommandReturn } from "../domain/registry";
 
 const noopSubscribe = () => () => {};
@@ -19,49 +20,22 @@ export function useDb(): Db {
 }
 
 // -- Session --------------------------------------------------------------------
-// mock: the persona's user id in localStorage. api: bearer token + user id in sessionStorage (see lib/api/session).
-
-function readMockSession(): string | null {
-  try {
-    return window.localStorage.getItem(appConfig.sessionKey);
-  } catch {
-    return null;
-  }
-}
+// Bearer token + user id in sessionStorage (see lib/api/session).
 
 function readSession(): string | null {
-  return isApiMode ? (readApiSession()?.userId ?? null) : readMockSession();
+  return readApiSession()?.userId ?? null;
 }
 
-/** Mock mode: sign in as a demo persona (or sign out with null). */
-export function setSessionUser(userId: string | null) {
-  if (isApiMode) {
-    if (!userId) signOut();
-    return;
-  }
-  try {
-    if (userId) window.localStorage.setItem(appConfig.sessionKey, userId);
-    else window.localStorage.removeItem(appConfig.sessionKey);
-  } catch {
-    // ignore storage errors
-  }
-  notifySession();
-}
-
-/** API mode: stores the session returned by a sign-in endpoint and loads the server snapshot. */
+/** Stores the session returned by a sign-in endpoint and loads the server snapshot. */
 export function setApiSession(session: ApiSession) {
   writeApiSession(session);
   dbStore.clear();
 }
 
-/** Ends the session in either mode. */
+/** Ends the session. */
 export function signOut() {
-  if (isApiMode) {
-    writeApiSession(null);
-    dbStore.clear();
-  } else {
-    setSessionUser(null);
-  }
+  writeApiSession(null);
+  dbStore.clear();
 }
 
 /** Signed-in user id; `undefined` during server rendering. */
@@ -69,7 +43,7 @@ export function useSessionUserId(): string | null | undefined {
   return useSyncExternalStore(subscribeSession, readSession, () => undefined);
 }
 
-/** Whether the server snapshot is loaded (always "ready" in mock mode). */
+/** Whether the server snapshot is loaded. */
 export function useSnapshotStatus(): { status: SnapshotStatus; error: string | null } {
   const status = useSyncExternalStore(dbStore.subscribe, dbStore.getStatus, () => "idle" as SnapshotStatus);
   return { status, error: dbStore.getError() };
@@ -143,7 +117,7 @@ export function useFormat() {
       dateTime: (iso: string | undefined) => (iso ? dateTimeFmt.format(new Date(iso)) : "—"),
       lookup: (category: LookupCategory, code: string | undefined) => lookupLabel(config, category, code),
       options: (category: LookupCategory, includeInactive = false) =>
-        config.lookups[category].filter((l) => includeInactive || l.status === "ACTIVE").map((l) => ({ value: l.code, label: l.label })),
+        config.lookups[category].filter((l) => includeInactive || isLookupEffective(config, l)).map((l) => ({ value: l.code, label: l.label })),
       percent: (v: number) => `${v.toLocaleString(locale, { maximumFractionDigits: 2 })}%`,
       currencySymbol,
       currencyCode: config.settings.currencyCode,
@@ -158,62 +132,14 @@ function isResult(x: unknown): x is CommandResult {
   return !!x && typeof x === "object" && "message" in x;
 }
 
-/**
- * Runs a command as the signed-in user and reports the outcome with a toast.
- * Returns the result, or null when the command was refused.
- */
-export function useCommand() {
-  const { user } = useCurrentUser();
-  const { toast } = useToast();
-  return useCallback(
-    <T,>(fn: (ctx: Ctx) => T, opts: { success?: string; silent?: boolean } = {}): T | null => {
-      if (!user) return null;
-      try {
-        const result = dbStore.exec(user, fn);
-        if (!opts.silent) {
-          const pending = isResult(result) && !!result.pending;
-          const description = opts.success ?? (isResult(result) ? result.message : "Saved.");
-          toast({ title: pending ? "Submitted for checker approval" : "Done", description, tone: pending ? "info" : "success" });
-        }
-        return result;
-      } catch (error) {
-        const description = error instanceof DomainError || error instanceof Error ? error.message : String(error);
-        toast({ title: "Action not completed", description, tone: "danger" });
-        return null;
-      }
-    },
-    [user, toast],
-  );
-}
-
-/** Runs a command and throws on refusal (for ConfirmDialog, which shows the error inline). */
-export function useCommandStrict() {
-  const { user } = useCurrentUser();
-  const { toast } = useToast();
-  return useCallback(
-    <T,>(fn: (ctx: Ctx) => T): T => {
-      if (!user) throw new DomainError("Not signed in.");
-      const result = dbStore.exec(user, fn);
-      const pending = isResult(result) && !!result.pending;
-      toast({ title: pending ? "Submitted for checker approval" : "Done", description: isResult(result) ? result.message : "Saved.", tone: pending ? "info" : "success" });
-      return result;
-    },
-    [user, toast],
-  );
-}
-
-export function resetDemoData() {
-  dbStore.reset();
-}
-
-// -- Named commands (works in mock and API mode) -----------------------------------------
+// -- Named commands -----------------------------------------------------------------------
 
 type RunOptions = { success?: string; silent?: boolean };
 
 /**
  * Runs a registered command by name as the signed-in user: `await run("postRepayment", [loanId, input])`.
  * Shows a toast with the outcome and resolves to the result, or null when the command was refused.
- * In API mode the data source sends it to the backend (`POST /commands/:name`).
+ * The command runs on the backend (`POST /commands/:name`).
  */
 export function useRun() {
   const { user } = useCurrentUser();
@@ -222,11 +148,39 @@ export function useRun() {
     async <K extends CommandName>(name: K, args: CommandArgs<K>, opts: RunOptions = {}): Promise<CommandReturn<K> | null> => {
       if (!user) return null;
       try {
-        const result = await dataSource.execute(user, name, args);
+        const result = await executeCommand(name, args);
         if (!opts.silent) {
           const pending = isResult(result) && !!result.pending;
           toast({ title: pending ? "Submitted for approval" : "Done", description: opts.success ?? (isResult(result) ? result.message : "Saved."), tone: pending ? "info" : "success" });
         }
+        return result;
+      } catch (error) {
+        toast({ title: "Action not completed", description: error instanceof Error ? error.message : String(error), tone: "danger" });
+        return null;
+      }
+    },
+    [user, toast],
+  );
+}
+
+/**
+ * Uploads a KYC / loan document: the file itself is sent and stored (TD-004). Toasts like useRun and resolves to
+ * the result, or null when refused.
+ */
+export function useUploadDocument() {
+  const { user } = useCurrentUser();
+  const { toast } = useToast();
+  return useCallback(
+    async (target: DocumentTarget, file: File, fields: { typeCode: string; expiresOn?: string }, opts: RunOptions = {}): Promise<CommandResult | null> => {
+      if (!user) return null;
+      try {
+        let result: CommandResult;
+        try {
+          result = await uploadDocumentFile<CommandResult>(target, file, fields);
+        } finally {
+          await dbStore.refresh();
+        }
+        if (!opts.silent) toast({ title: "Done", description: opts.success ?? result.message, tone: "success" });
         return result;
       } catch (error) {
         toast({ title: "Action not completed", description: error instanceof Error ? error.message : String(error), tone: "danger" });
@@ -244,7 +198,7 @@ export function useRunStrict() {
   return useCallback(
     async <K extends CommandName>(name: K, args: CommandArgs<K>): Promise<CommandReturn<K>> => {
       if (!user) throw new DomainError("Not signed in.");
-      const result = await dataSource.execute(user, name, args);
+      const result = await executeCommand(name, args);
       const pending = isResult(result) && !!result.pending;
       toast({ title: pending ? "Submitted for approval" : "Done", description: isResult(result) ? result.message : "Saved.", tone: pending ? "info" : "success" });
       return result;

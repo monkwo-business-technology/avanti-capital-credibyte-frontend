@@ -37,6 +37,8 @@ export type LoanPosition = {
   /** Principal outstanding plus interest, fees and penalties already due (the borrower's current balance). */
   loanBalance: Minor;
   overdueAmount: Minor;
+  /** Outstanding on installments whose due date has passed, including those still inside the grace period. */
+  arrearsAmount: Minor;
   maxDpd: number;
   advanceCredit: Minor;
   totalPaid: Minor;
@@ -250,6 +252,7 @@ export function computePosition(schedule: Schedule, repayments: Repayment[], opt
       total("PENALTY") +
       items.filter((i) => i.dueDate <= asOf).reduce((a, i) => a + componentOutstanding(i, "INTEREST", asOf) + componentOutstanding(i, "FEE", asOf), 0),
     overdueAmount: overdue.reduce((a, i) => a + i.outstanding, 0),
+    arrearsAmount: items.filter((i) => i.dueDate < asOf).reduce((a, i) => a + i.outstanding, 0),
     maxDpd: overdue.reduce((a, i) => Math.max(a, i.dpd), 0),
     advanceCredit,
     totalPaid: posted.reduce((a, r) => a + r.amount, 0),

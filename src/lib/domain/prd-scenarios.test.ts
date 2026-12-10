@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { emptyDb, seedDb } from "../mock/seed-data";
+import { fixtureEmptyDb, fixtureDb } from "../mock/testing-fixtures";
 import * as cmd from "./commands";
 import { computePosition, payoffQuote } from "./ledger";
 import { buildSchedule } from "./schedule";
@@ -16,7 +16,7 @@ import { instantiateSteps } from "./workflow";
 const N = (major: number) => major * 100;
 
 function freshDb(date = "2026-10-01"): Db {
-  return emptyDb(date);
+  return fixtureEmptyDb(date);
 }
 
 function as(db: Db, userId: string) {
@@ -102,8 +102,9 @@ describe("Module 1 — RBAC, approval limits, maker-checker", () => {
 describe("Module 2 — borrowers & KYC", () => {
   it("registers a borrower with KYC Pending and blocks duplicate primary IDs", () => {
     const db = freshDb();
-    const input = { type: "INDIVIDUAL", name: "A", primaryId: "ID-998877", phone: "", email: "", address: "", monthlyIncome: 1, monthlyObligations: 0 };
+    const input = { type: "INDIVIDUAL", name: "A", primaryId: "ID-998877", dateOfBirth: "1990-01-01", phone: "+234", email: "a@example.com", address: "Lagos", monthlyIncome: 1, monthlyObligations: 0 };
     cmd.createBorrower(as(db, "u_lo"), input);
+    assert.equal(db.borrowers[0].status, "ACTIVE");
     assert.equal(db.borrowers[0].kycStatus, "PENDING");
     assert.match(db.borrowers[0].ref, /^BRW-/);
     assert.throws(() => cmd.createBorrower(as(db, "u_lo"), input), /already exists/);
@@ -127,7 +128,10 @@ describe("Module 3 — products", () => {
     const db = freshDb();
     const id = underReview(db, 300_000);
     const product = { ...db.products.find((p) => p.id === "prd_pers")!, annualRate: 20 };
-    cmd.saveProduct(as(db, "u_admin"), product);
+    // The product is live, so the change waits for a second administrator (configuration dual control).
+    assert.equal(cmd.saveProduct(as(db, "u_admin"), product).pending, true);
+    const req = db.requests.find((r) => r.action === "CONFIG_CHANGE" && r.entityId === "prd_pers" && r.status === "PENDING")!;
+    cmd.decideRequest(as(db, "u_admin2"), req.id, "approved");
     assert.equal(db.loans.find((l) => l.id === id)!.terms.annualRate, 18);
     assert.equal(db.products.find((p) => p.id === "prd_pers")!.annualRate, 20);
   });
@@ -401,7 +405,7 @@ describe("Approval workflow", () => {
 });
 
 describe("Avanti registers and statements (sample data)", () => {
-  const db = seedDb();
+  const db = fixtureDb();
   const f = (m: number) => m / 100;
 
   it("reproduces the statement of comprehensive income for November 2026", () => {
@@ -460,7 +464,7 @@ describe("Avanti registers and statements (sample data)", () => {
 
 describe("Security deposit", () => {
   it("applying a held deposit posts it as a repayment through the waterfall", () => {
-    const db = seedDb();
+    const db = fixtureDb();
     const loan = db.loans.find((l) => l.migration?.sourceRow === "1")!;
     const before = cmd.positionOf(db, loan)!.loanBalance;
     tr.securityDepositAction(as(db, "u_ops"), loan.id, "APPLY", "SD-0001");
@@ -470,7 +474,7 @@ describe("Security deposit", () => {
   });
 
   it("a held deposit cannot be refunded while the loan is running (rule-controlled)", () => {
-    const db = seedDb();
+    const db = fixtureDb();
     const loan = db.loans.find((l) => l.migration?.sourceRow === "2")!;
     assert.throws(() => tr.securityDepositAction(as(db, "u_ops"), loan.id, "REFUND", "RF-1"), /once the loan is closed/);
   });

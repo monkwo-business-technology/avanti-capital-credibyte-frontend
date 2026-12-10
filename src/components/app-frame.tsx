@@ -6,8 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Banknote,
   BarChart3,
-  BookOpenCheck,
-  Building2,
+  Bell,
   ChevronDown,
   RefreshCw,
   DatabaseZap,
@@ -24,7 +23,6 @@ import {
   FileSearch,
   FileText,
   Gauge,
-  HandCoins,
   KeyRound,
   Landmark,
   Layers,
@@ -63,8 +61,8 @@ import {
 
 import { appConfig } from "@/lib/app-config";
 import { isServicing, positionOf } from "@/lib/domain/commands";
-import { isApiMode, readApiSession } from "@/lib/api/session";
-import { resetDemoData, setSessionUser, signOut, useCurrentUser, useDb, useFormat, useIsClient, useNavLayout, useSessionUserId, useSnapshotStatus } from "@/lib/store/hooks";
+import { pendingSignInStep } from "@/lib/api/session";
+import { signOut, useCurrentUser, useDb, useFormat, useIsClient, useNavLayout, useSessionUserId, useSnapshotStatus } from "@/lib/store/hooks";
 import { dbStore } from "@/lib/store/store";
 
 const ic = "size-5";
@@ -121,6 +119,7 @@ export function useNavGroups(): SideNavGroup[] {
         { href: "/admin/bureau", label: "Credit bureau", icon: <FileSearch className={ic} />, permission: "bureau.configure" },
         { href: "/admin/workflows", label: "Approval workflows", icon: <Workflow className={ic} />, permission: "workflows.manage" },
         { href: "/admin/rules", label: "Business rules", icon: <SlidersHorizontal className={ic} />, permission: "rules.manage" },
+        { href: "/admin/notifications", label: "Notifications", icon: <Bell className={ic} />, permission: "config.manage" },
         { href: "/admin/roles", label: "Roles & limits", icon: <KeyRound className={ic} />, permission: "roles.manage" },
         { href: "/admin/migration", label: "Data migration", icon: <DatabaseZap className={ic} />, permission: "migration.import" },
         { href: "/admin/brand", label: "Brand", icon: <Palette className={ic} />, permission: "brand.manage" },
@@ -159,8 +158,11 @@ const breadcrumbLabels: Record<string, string> = {
   new: "New",
 };
 
-/** Authenticated application frame: guards the session, renders navigation, header and command palette. */
-export function AppFrame({ children }: { children: ReactNode }) {
+/**
+ * Authenticated application frame: guards the session, renders navigation, header and command palette.
+ * `Frame` replaces the staff workspace chrome (the borrower portal passes its own).
+ */
+export function AppFrame({ children, Frame = SignedInFrame }: { children: ReactNode; Frame?: (props: { children: ReactNode }) => ReactNode }) {
   const isClient = useIsClient();
   const sessionId = useSessionUserId();
   const router = useRouter();
@@ -173,24 +175,26 @@ export function AppFrame({ children }: { children: ReactNode }) {
     );
   }
   if (!sessionId) {
-    router.replace("/login");
+    router.replace(`/login?next=${encodeURIComponent(window.location.pathname)}`);
     return null;
   }
-  if (isApiMode && readApiSession()?.mustChangePassword) {
-    router.replace("/change-password");
+  // First sign-in steps (new password, authenticator enrolment) come before the workspace.
+  const step = pendingSignInStep();
+  if (step) {
+    router.replace(`${step}?next=${encodeURIComponent(window.location.pathname)}`);
     return null;
   }
-  return <SnapshotGate>{children}</SnapshotGate>;
+  return <SnapshotGate Frame={Frame}>{children}</SnapshotGate>;
 }
 
 /** API mode: loads the server snapshot before rendering the workspace and keeps it fresh. */
-function SnapshotGate({ children }: { children: ReactNode }) {
+function SnapshotGate({ children, Frame }: { children: ReactNode; Frame: (props: { children: ReactNode }) => ReactNode }) {
   const { status, error } = useSnapshotStatus();
   useEffect(() => {
     void dbStore.ensureLoaded();
     return dbStore.startPolling();
   }, []);
-  if (status === "ready") return <SignedInFrame>{children}</SignedInFrame>;
+  if (status === "ready") return <Frame>{children}</Frame>;
   if (status === "error") {
     return (
       <div className="grid min-h-screen place-items-center bg-bg px-4">
@@ -246,7 +250,12 @@ function SignedInFrame({ children }: { children: ReactNode }) {
   }, [db, groups, can]);
 
   if (!user) {
-    setSessionUser(null);
+    signOut();
+    return null;
+  }
+  // Borrower self-service sign-ins use the portal, never the staff workspace.
+  if (user.borrowerId) {
+    router.replace("/portal");
     return null;
   }
 
@@ -271,15 +280,10 @@ function SignedInFrame({ children }: { children: ReactNode }) {
   const userMenuNode = (
     <UserMenu
       user={{ name: user.name, role: role?.name, email: user.email }}
-      roles={isApiMode ? undefined : db.users.filter((u) => u.status === "ACTIVE").map((u) => ({ id: u.id, label: `${u.name} — ${db.roles.find((r) => r.id === u.roleId)?.name ?? ""}` }))}
-      activeRoleId={isApiMode ? undefined : user.id}
-      onSwitchRole={isApiMode ? undefined : (r) => setSessionUser(r.id)}
-      labels={{ switchRole: "Switch demo user" }}
       extraItems={[
         { label: toggleLabel, icon: navLayout === "side" ? <PanelTop className="size-4" /> : <PanelLeft className="size-4" />, onSelect: toggleLayout },
-        ...(isApiMode
-          ? [{ label: "Change password", icon: <KeyRound className="size-4" />, onSelect: () => router.push("/change-password") }]
-          : [{ label: "Reset demo data", icon: <BookOpenCheck className="size-4" />, onSelect: () => resetDemoData() }]),
+        { label: "Account security", icon: <ShieldCheck className="size-4" />, onSelect: () => router.push("/account/security") },
+        { label: "Change password", icon: <KeyRound className="size-4" />, onSelect: () => router.push("/change-password") },
         { label: "Brand settings", icon: <Palette className="size-4" />, onSelect: () => router.push("/admin/brand") },
       ]}
       onSignOut={() => {
@@ -388,15 +392,3 @@ function SignedInFrame({ children }: { children: ReactNode }) {
     </AppShell>
   );
 }
-
-export const roleIcons: Record<string, ReactNode> = {
-  role_sysadmin: <ShieldCheck className="size-5" />,
-  role_admin: <Settings2 className="size-5" />,
-  role_lo: <Users className="size-5" />,
-  role_ca: <FileSearch className="size-5" />,
-  role_hoc: <Building2 className="size-5" />,
-  role_ops: <HandCoins className="size-5" />,
-  role_col: <PhoneCall className="size-5" />,
-  role_aud: <BarChart3 className="size-5" />,
-  role_ao: <UserRound className="size-5" />,
-};

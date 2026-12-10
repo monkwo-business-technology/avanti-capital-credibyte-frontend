@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { CheckCircle2, FilePlus2, FileSearch, Upload, User, XCircle } from "lucide-react";
+import { CheckCircle2, FilePlus2, FileSearch, KeyRound, Pencil, ShieldAlert, Upload, User, XCircle } from "lucide-react";
 import {
   AuditTrail,
   Avatar,
@@ -21,9 +21,12 @@ import {
   FileUpload,
   Gauge,
   Grid,
+  Input,
   KeyValueGrid,
+  Modal,
   Select,
   StatusBadge,
+  SubmitButton,
   Table,
   TableBody,
   TableCell,
@@ -31,13 +34,18 @@ import {
   TableHeaderCell,
   TableRow,
   Tabs,
+  Textarea,
   type ChecklistItem,
 } from "@credigit/web-ui";
 
 import { borrowerExposure, isServicing, positionOf, requiredDocuments } from "@/lib/domain/commands";
 import type { Borrower, BorrowerDocument } from "@/lib/domain/types";
-import { useCurrentUser, useDb, useFormat, useRun, useRunStrict } from "@/lib/store/hooks";
+import { useCurrentUser, useDb, useFormat, useRun, useRunStrict, useUploadDocument } from "@/lib/store/hooks";
+import { DocumentFileLink } from "@/components/document-file-link";
 import { bureauTones, kycTones, loanStatusLabels, loanStatusTones } from "@/lib/ui/status";
+
+import { UserDialog } from "../admin/users";
+import { BorrowerFields, borrowerFormFrom, toBorrowerInput, type BorrowerFormState } from "./borrower-form";
 
 export function BorrowerDetailView({ id }: { id: string }) {
   const db = useDb();
@@ -45,6 +53,9 @@ export function BorrowerDetailView({ id }: { id: string }) {
   const run = useRun();
   const { can } = useCurrentUser();
   const borrower = db.borrowers.find((b) => b.id === id);
+  const [editing, setEditing] = useState(false);
+  const [overriding, setOverriding] = useState(false);
+  const [grantingPortal, setGrantingPortal] = useState(false);
 
   if (!borrower) {
     return (
@@ -60,6 +71,9 @@ export function BorrowerDetailView({ id }: { id: string }) {
     );
   }
 
+  const portalUser = db.users.find((u) => u.borrowerId === borrower.id);
+  // The self-service role is whichever active role grants portal access (no role ID is assumed).
+  const portalRole = db.roles.find((r) => r.status === "ACTIVE" && r.permissions.includes("portal.access"));
   const ageApplies = String(db.config.lookups.borrowerTypes.find((t) => t.code === borrower.type)?.meta?.ageApplies ?? "false") === "true";
 
   return (
@@ -81,6 +95,21 @@ export function BorrowerDetailView({ id }: { id: string }) {
         ]}
         actions={
           <>
+            {can("borrowers.edit") && (
+              <Button variant="tertiary" iconBefore={<Pencil className="size-4" />} onClick={() => setEditing(true)}>
+                Edit profile
+              </Button>
+            )}
+            {can("borrowers.riskTier.override") && (
+              <Button variant="tertiary" iconBefore={<ShieldAlert className="size-4" />} onClick={() => setOverriding(true)}>
+                Override risk tier
+              </Button>
+            )}
+            {can("users.manage") && !portalUser && portalRole && (
+              <Button variant="tertiary" iconBefore={<KeyRound className="size-4" />} onClick={() => setGrantingPortal(true)}>
+                Give portal access
+              </Button>
+            )}
             {can("bureau.check") && (
               <Button
                 variant="tertiary"
@@ -98,6 +127,9 @@ export function BorrowerDetailView({ id }: { id: string }) {
           </>
         }
       />
+      {grantingPortal && portalRole && (
+        <UserDialog initial={{ name: borrower.name, email: borrower.email, phone: borrower.phone, roleId: portalRole.id, borrowerId: borrower.id }} onClose={() => setGrantingPortal(false)} />
+      )}
       <Tabs
         label="Borrower sections"
         items={[
@@ -120,6 +152,8 @@ export function BorrowerDetailView({ id }: { id: string }) {
           },
         ]}
       />
+      {editing && <EditBorrowerDialog borrower={borrower} onClose={() => setEditing(false)} />}
+      {overriding && <RiskTierDialog borrower={borrower} onClose={() => setOverriding(false)} />}
     </div>
   );
 }
@@ -143,7 +177,7 @@ function ProfileTab({ borrower, ageApplies }: { borrower: Borrower; ageApplies: 
             { label: ageApplies ? "Monthly income" : "Monthly revenue", value: fmt.money(borrower.monthlyIncome), mono: true },
             { label: "Existing monthly obligations", value: fmt.money(borrower.monthlyObligations), mono: true },
             { label: "KYC status", status: borrower.kycStatus, statusTones: kycTones },
-            { label: "Risk tier", value: borrower.riskTier ? fmt.lookup("riskTiers", borrower.riskTier) : undefined },
+            { label: "Risk tier", value: borrower.riskTier ? fmt.lookup("riskTiers", borrower.riskTier) : "Not rated", hint: borrower.riskTierBasis },
             { label: "Registered", value: `${fmt.dateTime(borrower.createdAt)} by ${borrower.createdBy}` },
           ]}
         />
@@ -157,11 +191,14 @@ function KycTab({ borrower }: { borrower: Borrower }) {
   const fmt = useFormat();
   const run = useRun();
   const strict = useRunStrict();
-  const { can } = useCurrentUser();
+  const uploadDocument = useUploadDocument();
+  const { can, user } = useCurrentUser();
   const required = requiredDocuments(db.config, borrower.type);
+  const [expiresOn, setExpiresOn] = useState("");
   const [docType, setDocType] = useState(required.find((t) => !borrower.documents.some((d) => d.typeCode === t)) ?? required[0] ?? "");
   const [files, setFiles] = useState<File[]>([]);
   const [rejecting, setRejecting] = useState<BorrowerDocument | null>(null);
+  const uploaderCannotVerify = db.config.rules.some((r) => r.key === "kyc.sod.uploaderCannotVerify" && r.value === true);
 
   const latest = (type: string) => [...borrower.documents].reverse().find((d) => d.typeCode === type);
   const checklist: ChecklistItem[] = required.map((t) => {
@@ -182,7 +219,7 @@ function KycTab({ borrower }: { borrower: Borrower }) {
     let uploaded = 0;
     for (const f of batch) {
       const isLast = f === batch[batch.length - 1];
-      const ok = await run("uploadBorrowerDocument", [borrower.id, { typeCode: docType, fileName: f.name, size: f.size }], { silent: !isLast, success: `${uploaded + 1} document(s) uploaded.` });
+      const ok = await uploadDocument({ kind: "borrower", borrowerId: borrower.id }, f, { typeCode: docType, expiresOn: expiresOn || undefined }, { silent: !isLast, success: `${uploaded + 1} document(s) uploaded.` });
       if (!ok) break;
       uploaded += 1;
     }
@@ -214,8 +251,9 @@ function KycTab({ borrower }: { borrower: Borrower }) {
                       <TableCell>
                         <div className="font-semibold text-fg">{fmt.lookup("documentTypes", d.typeCode)}</div>
                         <div className="text-sm text-fg-muted">
-                          {d.fileName} · {Math.round(d.size / 1024)} KB
+                          {d.fileName} · {Math.round(d.size / 1024)} KB{d.expiresOn ? ` · valid until ${fmt.date(d.expiresOn)}` : ""}
                         </div>
+                        <DocumentFileLink target={{ kind: "borrower", borrowerId: borrower.id }} ownerId={borrower.id} doc={d} />
                       </TableCell>
                       <TableCell>
                         <div className="text-sm">{fmt.dateTime(d.uploadedAt)}</div>
@@ -226,7 +264,9 @@ function KycTab({ borrower }: { borrower: Borrower }) {
                         {d.note && <div className="mt-1 text-sm text-fg-muted">{d.note}</div>}
                       </TableCell>
                       <TableCell>
-                        {can("borrowers.kyc.verify") && d.status === "PENDING" ? (
+                        {can("borrowers.kyc.verify") && d.status === "PENDING" && d.uploadedById === user?.id && uploaderCannotVerify ? (
+                          <span className="text-sm text-fg-subtle">Uploaded by you — another user must verify</span>
+                        ) : can("borrowers.kyc.verify") && d.status === "PENDING" ? (
                           <div className="flex flex-wrap gap-2">
                             <Button size="small" variant="secondary" iconBefore={<CheckCircle2 className="size-4" />} onClick={() => void run("setDocumentStatus", [borrower.id, d.id, "VERIFIED"])}>
                               Verify
@@ -254,6 +294,9 @@ function KycTab({ borrower }: { borrower: Borrower }) {
             <CardContent className="flex flex-col gap-4">
               <Field label="Document type" required>
                 <Select value={docType} onChange={(e) => setDocType(e.target.value)} options={fmt.options("documentTypes")} />
+              </Field>
+              <Field label="Valid until" optional description="The document becomes Expired once the business date passes this date.">
+                <Input type="date" value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} min={fmt.businessDate} />
               </Field>
               <FileUpload accept=".pdf,image/*" maxSizeMb={10} multiple files={files} onFilesChange={setFiles} title="Drop files here or browse" />
               <div className="flex justify-end">
@@ -307,7 +350,7 @@ function ExposureTab({ borrower }: { borrower: Borrower }) {
             { label: "Total overdue", value: fmt.money(e.overdue), mono: true },
             { label: "Active loans", value: String(e.activeCount), mono: true },
             { label: "Past loans", value: String(e.pastCount), mono: true, hint: "Closed or written off" },
-            { label: "Risk tier", value: borrower.riskTier ? fmt.lookup("riskTiers", borrower.riskTier) : "Not rated" },
+            { label: "Risk tier", value: borrower.riskTier ? fmt.lookup("riskTiers", borrower.riskTier) : "Not rated", hint: borrower.riskTierBasis },
             { label: "Latest bureau status", value: e.latestBureau ? e.latestBureau.status : "No report", hint: e.latestBureau ? fmt.dateTime(e.latestBureau.inquiredAt) : undefined },
           ]}
         />
@@ -428,5 +471,92 @@ function BureauTab({ borrower }: { borrower: Borrower }) {
         </Table>
       </CardContent>
     </Card>
+  );
+}
+
+function EditBorrowerDialog({ borrower, onClose }: { borrower: Borrower; onClose: () => void }) {
+  const db = useDb();
+  const fmt = useFormat();
+  const strict = useRunStrict();
+  const [type, setType] = useState(borrower.type);
+  const [form, setForm] = useState<BorrowerFormState>(() => borrowerFormFrom(borrower, fmt));
+  const [error, setError] = useState<string>();
+  const duplicate = db.borrowers.some((b) => b.id !== borrower.id && b.primaryId.toLowerCase() === form.primaryId.trim().toLowerCase());
+  const save = async () => {
+    try {
+      await strict("updateBorrower", [borrower.id, toBorrowerInput(db.config, type, form, fmt, borrower.accountOfficerId)]);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <Modal
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Edit borrower profile"
+      description="Every changed field is recorded in the audit trail with its before and after value."
+      footer={
+        <>
+          <Button variant="tertiary" onClick={onClose}>
+            Cancel
+          </Button>
+          <SubmitButton onClick={save} disabled={duplicate}>
+            Save changes
+          </SubmitButton>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Borrower type" required>
+          <Select value={type} onChange={(e) => setType(e.target.value)} options={fmt.options("borrowerTypes")} />
+        </Field>
+        <BorrowerFields config={db.config} type={type} form={form} onChange={setForm} fmt={fmt} primaryIdError={duplicate ? "Duplicate identifier" : undefined} />
+        {error && <p className="text-sm text-danger">{error}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+function RiskTierDialog({ borrower, onClose }: { borrower: Borrower; onClose: () => void }) {
+  const db = useDb();
+  const fmt = useFormat();
+  const strict = useRunStrict();
+  const [tier, setTier] = useState(borrower.riskTierOverride?.tier ?? "");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string>();
+  const save = async () => {
+    try {
+      await strict("overrideRiskTier", [borrower.id, tier || null, reason]);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <Modal
+      open
+      onOpenChange={(o) => !o && onClose()}
+      title="Override risk tier"
+      description={`Currently ${borrower.riskTier ? fmt.lookup("riskTiers", borrower.riskTier) : "not rated"}. ${borrower.riskTierBasis ?? ""}`}
+      footer={
+        <>
+          <Button variant="tertiary" onClick={onClose}>
+            Cancel
+          </Button>
+          <SubmitButton onClick={save}>Save override</SubmitButton>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Risk tier" description="Choose “Use computed tier” to remove a manual override.">
+          <Select value={tier} onChange={(e) => setTier(e.target.value)} options={[{ value: "", label: "Use computed tier" }, ...fmt.options("riskTiers")]} />
+        </Field>
+        <Field label="Reason" required description={`At least ${db.config.settings.minReasonLength} characters; kept in the audit trail.`}>
+          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
+        </Field>
+        {error && <p className="text-sm text-danger">{error}</p>}
+      </div>
+    </Modal>
   );
 }

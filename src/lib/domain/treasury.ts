@@ -27,7 +27,8 @@ import {
   type Ctx,
 } from "./commands";
 import { addMonths, daysBetween, parseDate } from "./dates";
-import { percentOf, splitEven } from "./money";
+import { postDepositRefundJournal, postOpeningBalanceJournal } from "./journal";
+import { percentOf, roundMinor, splitEven } from "./money";
 import { roundToIncrement, ruleBool, ruleNumber, ruleRounding, ruleText } from "./rules";
 import { frequencyMeta } from "./schedule";
 import type {
@@ -59,10 +60,24 @@ export function tenorToMonths(config: Config, tenor: { value: number; unit: stri
   return tenor.value * months;
 }
 
+/**
+ * One month of interest at an annual rate, unrounded, per the configured day-count basis (rule finance.interest.dayCount).
+ * 30_360: annual ÷ 12. ACTUAL_365 / ACTUAL_360: days in `period` (YYYY-MM) ÷ 365 or 360; without a period the
+ * average month (year ÷ 12) is used.
+ */
+export function monthlyInterestRaw(config: Config, amount: Minor, annualRatePercent: number, period?: string): number {
+  const annual = (amount * annualRatePercent) / 100;
+  const basis = ruleText(config, "finance.interest.dayCount");
+  if (basis === "30_360") return annual / 12;
+  const yearDays = basis === "ACTUAL_360" ? 360 : 365;
+  const monthDays = period ? Number(periodBounds(period).end.slice(8, 10)) : 365 / 12;
+  return (annual * monthDays) / yearDays;
+}
+
 /** Contractual monthly interest, rounded per the investment rounding rules. */
 export function investmentMonthlyInterest(config: Config, amount: Minor, annualRate: number): Minor {
   return roundToIncrement(
-    (amount * annualRate) / 100 / 12,
+    monthlyInterestRaw(config, amount, annualRate),
     ruleNumber(config, "investments.interest.roundingIncrement"),
     ruleRounding(config, "investments.interest.roundingMode"),
   );
@@ -201,7 +216,7 @@ requestRejecters.INVESTMENT_BOOKING = (ctx, req) => {
 };
 
 /** Interest earned to `asOf` (full months plus a day-proportional part of the current month). */
-export function accruedInvestmentInterest(inv: Investment, asOf: IsoDate): Minor {
+export function accruedInvestmentInterest(config: Config, inv: Investment, asOf: IsoDate): Minor {
   const end = asOf < inv.maturityDate ? asOf : inv.maturityDate;
   if (end <= inv.effectiveDate) return 0;
   let months = 0;
@@ -209,14 +224,14 @@ export function accruedInvestmentInterest(inv: Investment, asOf: IsoDate): Minor
   const periodStart = addMonths(inv.effectiveDate, months);
   const periodEnd = addMonths(inv.effectiveDate, months + 1);
   const part = months < inv.tenorMonths ? daysBetween(periodStart, end) / Math.max(1, daysBetween(periodStart, periodEnd)) : 0;
-  return Math.round(inv.monthlyInterest * (months + part));
+  return roundMinor(inv.monthlyInterest * (months + part), config.settings.roundingMode);
 }
 
 export function investmentPosition(db: Db, inv: Investment, asOf?: IsoDate) {
   const on = asOf ?? today(db);
   const paidInterest = inv.payouts.filter((p) => p.paidAt && p.paidAt <= on).reduce((a, p) => a + p.interest, 0);
   const paidPrincipal = inv.payouts.filter((p) => p.paidAt && p.paidAt <= on).reduce((a, p) => a + p.principal, 0);
-  const accrued = inv.status === "LIQUIDATED" && inv.liquidation ? inv.liquidation.accruedInterest : accruedInvestmentInterest(inv, on);
+  const accrued = inv.status === "LIQUIDATED" && inv.liquidation ? inv.liquidation.accruedInterest : accruedInvestmentInterest(db.config, inv, on);
   const principalOutstanding = inv.status === "LIQUIDATED" || inv.status === "ROLLED_OVER" ? 0 : inv.amount - paidPrincipal;
   const nextPayout = inv.payouts.find((p) => !p.paidAt);
   const duePayouts = inv.payouts.filter((p) => !p.paidAt && p.dueDate <= on);
@@ -403,8 +418,8 @@ export function disposeFixedAsset(ctx: Ctx, assetId: string): CommandResult {
 }
 
 /** Straight-line monthly depreciation and accumulated depreciation to `asOf`. */
-export function assetDepreciation(a: FixedAsset, asOf: IsoDate) {
-  const monthly = Math.round(a.cost / a.usefulLifeMonths);
+export function assetDepreciation(a: FixedAsset, asOf: IsoDate, config: Config) {
+  const monthly = roundMinor(a.cost / a.usefulLifeMonths, config.settings.roundingMode);
   let months = 0;
   while (months < a.usefulLifeMonths && addMonths(a.acquiredOn, months + 1) <= asOf) months++;
   const accumulated = Math.min(a.cost, monthly * months);
@@ -428,7 +443,7 @@ function loanInterestForPeriod(db: Db, loan: Loan, start: IsoDate, end: IsoDate)
   const basis = ruleText(db.config, "finance.revenue.recognition");
   const algorithm = db.config.lookups.interestMethods.find((m) => m.code === loan.terms.interestMethod)?.meta?.algorithm;
   const gross = loan.disbursement?.gross ?? 0;
-  if (basis === "MONTHLY_CONTRACTUAL" && algorithm === "FLAT") return Math.round((gross * loan.terms.annualRate) / 100 / 12);
+  if (basis === "MONTHLY_CONTRACTUAL" && algorithm === "FLAT") return roundMinor(monthlyInterestRaw(db.config, gross, loan.terms.annualRate, start.slice(0, 7)), db.config.settings.roundingMode);
   // Interest of installments falling due in the period (contractual schedule — migrated loans use the original contract).
   const contract = loan.migration ? loan.schedules.find((s) => s.version === 1) : activeSchedule(loan);
   const due = (contract?.installments ?? []).filter((i) => i.no > 0 && i.dueDate >= start && i.dueDate <= end).reduce((a, i) => a + i.interest, 0);
@@ -493,14 +508,14 @@ export function incomeStatement(db: Db, period: string): IncomeStatement {
 
   const otherIncome = groupEntries(c, activeEntries(db, "OTHER_INCOME", period), "incomeCategories");
   if (ruleText(c, "finance.placementIncome.source") === "ACCRUED_FROM_REGISTER") {
-    const accrued = db.placements.filter((p) => p.status === "ACTIVE" && p.startDate <= end && p.maturityDate >= start).reduce((a, p) => a + Math.round((p.amount * (p.annualRate ?? 0)) / 100 / 12), 0);
+    const accrued = db.placements.filter((p) => p.status === "ACTIVE" && p.startDate <= end && p.maturityDate >= start).reduce((a, p) => a + roundMinor(monthlyInterestRaw(c, p.amount, p.annualRate ?? 0, period), c.settings.roundingMode), 0);
     if (accrued) otherIncome.push({ key: "PLACEMENT_ACCRUED", label: "Placement income (accrued)", amount: accrued });
   }
   const grossIncome = netRevenue + otherIncome.reduce((a, l) => a + l.amount, 0);
 
   const expenses = groupEntries(c, activeEntries(db, "EXPENSE", period), "expenseCategories");
   if (ruleText(c, "finance.depreciation.source") === "COMPUTED_FROM_REGISTER") {
-    const dep = db.fixedAssets.filter((a) => a.status === "IN_USE" && a.acquiredOn <= end).reduce((a, x) => a + assetDepreciation(x, end).monthly, 0);
+    const dep = db.fixedAssets.filter((a) => a.status === "IN_USE" && a.acquiredOn <= end).reduce((a, x) => a + assetDepreciation(x, end, c).monthly, 0);
     if (dep) expenses.push({ key: "DEPRECIATION_COMPUTED", label: "Depreciation (computed)", amount: dep });
   }
   const provisionRate = ruleNumber(c, "finance.loanProvision.rate");
@@ -587,7 +602,7 @@ export function financialPosition(db: Db, period: string): FinancialPosition {
   const presentation = ruleText(c, "finance.fixedAssets.presentation");
   const fixedAssets = db.fixedAssets
     .filter((a) => a.acquiredOn <= end && a.status === "IN_USE")
-    .map((a) => ({ id: a.id, name: a.name, category: a.category, amount: presentation === "NET_BOOK_VALUE" ? assetDepreciation(a, end).netBookValue : a.cost }));
+    .map((a) => ({ id: a.id, name: a.name, category: a.category, amount: presentation === "NET_BOOK_VALUE" ? assetDepreciation(a, end, db.config).netBookValue : a.cost }));
   const totalFixedAssets = fixedAssets.reduce((a, x) => a + x.amount, 0);
   const bankBalance = bank?.amount ?? 0;
   const totalCurrentAssets = bankBalance + core.loansAndAdvances + placements;
@@ -668,7 +683,7 @@ export function loanRegister(db: Db, asOf?: IsoDate): LoanRegisterRow[] {
       loanDate: loan.disbursement!.date,
       tenorMonths: Math.round(loan.tenure * monthsPerPeriod),
       monthlyRate: loan.terms.annualRate / 12,
-      interestAmount: loanInterestForPeriod(db, loan, on.slice(0, 8) + "01", periodBounds(on.slice(0, 7)).end) || Math.round((loan.disbursement!.gross * loan.terms.annualRate) / 100 / 12),
+      interestAmount: loanInterestForPeriod(db, loan, on.slice(0, 8) + "01", periodBounds(on.slice(0, 7)).end) || roundMinor(monthlyInterestRaw(db.config, loan.disbursement!.gross, loan.terms.annualRate, on.slice(0, 7)), db.config.settings.roundingMode),
       maturityDate: contract?.installments.filter((i) => i.no > 0).at(-1)?.dueDate,
       instalment: first ? roundToIncrement(first.principal + first.interest + first.fee, ruleNumber(db.config, "loans.register.instalmentRoundingIncrement"), ruleRounding(db.config, "loans.register.instalmentRoundingMode")) : 0,
       status: loan.status,
@@ -678,7 +693,7 @@ export function loanRegister(db: Db, asOf?: IsoDate): LoanRegisterRow[] {
       overdue: pos?.overdueAmount ?? 0,
       dpd: pos?.maxDpd ?? 0,
       securityDeposit: loan.securityDeposit?.status === "HELD" ? loan.securityDeposit.amount : 0,
-      accountOfficer: officer?.alias ?? officer?.name,
+      accountOfficer: officer?.alias ?? officer?.name ?? loan.migration?.accountOfficerName,
       accountOfficerId: officer?.id,
       exceptions: loan.migration?.exceptions.length ?? 0,
     });
@@ -699,6 +714,7 @@ export function securityDepositAction(ctx: Ctx, loanId: string, action: "REFUND"
   dep.settledAt = ctx.now;
   dep.settledBy = ctx.actor.name;
   audit(ctx, { action: `SECURITY_DEPOSIT_${action}`, entityType: "Loan", entityId: loan.id, entityLabel: loan.ref, summary: `Security deposit ${formatMoney(ctx.db.config, dep.amount)} ${action === "REFUND" ? "refunded to borrower" : "applied to loan balance"} (ref ${reference})` });
+  if (action === "REFUND") postDepositRefundJournal(ctx, loan, today(ctx.db), dep.amount, reference.trim());
   if (action === "APPLY") {
     // Applying the deposit is a repayment from the held funds, allocated through the loan's waterfall.
     postRepayment(ctx, loan.id, { date: today(ctx.db), amount: dep.amount, method: ruleText(ctx.db.config, "loans.securityDeposit.applyPaymentMethod"), reference: reference.trim() });
@@ -806,11 +822,11 @@ export function importLegacyLoan(ctx: Ctx, row: LegacyLoanRow, opts: MigrationOp
   const dates = resolveLegacyDates(row.loanDateRaw, row.maturityRaw, tenor.months);
   exceptions.push(...dates.notes);
   const annualRate = row.monthlyRatePercent * 12;
-  const monthlyInterest = Math.round((row.amount * annualRate) / 100 / 12);
+  const monthlyInterest = roundMinor(monthlyInterestRaw(c, row.amount, annualRate), c.settings.roundingMode);
   if (Math.abs(monthlyInterest - row.interestAmount) > ruleNumber(c, "migration.tolerance")) exceptions.push(`Interest amount ${formatMoney(c, row.interestAmount)} differs from ${row.monthlyRatePercent}% of principal (${formatMoney(c, monthlyInterest)}).`);
   const principalPerInstalment = row.amount / n;
   const expectedInstalment = principalPerInstalment + monthlyInterest;
-  if (Math.abs(expectedInstalment - row.instalment) > ruleNumber(c, "migration.tolerance")) exceptions.push(`Instalment ${formatMoney(c, row.instalment)} differs from principal ÷ tenor + interest (${formatMoney(c, Math.round(expectedInstalment))}).`);
+  if (Math.abs(expectedInstalment - row.instalment) > ruleNumber(c, "migration.tolerance")) exceptions.push(`Instalment ${formatMoney(c, row.instalment)} differs from principal ÷ tenor + interest (${formatMoney(c, roundMinor(expectedInstalment, c.settings.roundingMode))}).`);
   const paid = Math.round((row.amount - row.principalBalance) / principalPerInstalment);
   if (Math.abs(row.amount - paid * principalPerInstalment - row.principalBalance) > ruleNumber(c, "migration.tolerance")) exceptions.push(`Principal balance ${formatMoney(c, row.principalBalance)} is not a whole number of instalments paid.`);
   const expectedDeposit = product.securityDepositPercent ? percentOf(row.amount, product.securityDepositPercent, c.settings.roundingMode) : 0;
@@ -844,7 +860,7 @@ export function importLegacyLoan(ctx: Ctx, row: LegacyLoanRow, opts: MigrationOp
   // Borrower (matched by name) — identifiers are not in the register.
   let borrower = ctx.db.borrowers.find((b) => b.name.trim().toLowerCase() === row.name.trim().toLowerCase());
   const officer = ctx.db.users.find((u) => (u.alias ?? "").toLowerCase() === row.accountOfficer.trim().toLowerCase());
-  if (!officer) exceptions.push(`Account officer "${row.accountOfficer}" does not match any user.`);
+  if (!officer && row.accountOfficer.trim()) exceptions.push(`Account officer "${row.accountOfficer}" does not match any user; kept as text until a user with that alias exists.`);
   if (!borrower) {
     const s = c.settings;
     borrower = {
@@ -884,6 +900,7 @@ export function importLegacyLoan(ctx: Ctx, row: LegacyLoanRow, opts: MigrationOp
     sourceLoanDate: row.loanDateRaw,
     openingInterestReceivable: Math.max(0, openingReceivable),
     instalmentsPaid: paid,
+    ...(row.accountOfficer.trim() ? { accountOfficerName: row.accountOfficer.trim() } : {}),
     exceptions,
     importedBy: ctx.actor.name,
     importedAt: ctx.now,
@@ -919,6 +936,7 @@ export function importLegacyLoan(ctx: Ctx, row: LegacyLoanRow, opts: MigrationOp
     migration,
   };
   ctx.db.loans.unshift(loan);
+  postOpeningBalanceJournal(ctx, loan, opts.cutoverDate, row.principalBalance, row.securityDeposit, `${opts.source} #${row.sn}`);
   audit(ctx, {
     action: "LOAN_MIGRATED",
     entityType: "Loan",
@@ -945,7 +963,7 @@ export function importLegacyInvestment(ctx: Ctx, row: LegacyInvestmentRow, opts:
   const monthlyInterest = investmentMonthlyInterest(c, row.amount, row.annualRatePercent);
   const notes = [...dates.notes, ...(tenor.note ? [tenor.note] : [])];
   if (monthlyInterest !== row.monthlyInterest) notes.push(`Register monthly interest ${formatMoney(c, row.monthlyInterest)} differs from computed ${formatMoney(c, monthlyInterest)}.`);
-  if (!officer) notes.push(`Account officer "${row.accountOfficer}" does not match any user.`);
+  if (!officer && row.accountOfficer.trim()) notes.push(`Account officer "${row.accountOfficer}" does not match any user; kept as text until a user with that alias exists.`);
   const inv: Investment = {
     id: newId(ctx.db, "ivt"),
     ref: `${ruleText(c, "investments.refPrefix")}${dates.loanDate.slice(0, 4)}-${String(nextSeq(ctx.db, "investmentRef")).padStart(5, "0")}`,
@@ -965,7 +983,7 @@ export function importLegacyInvestment(ctx: Ctx, row: LegacyInvestmentRow, opts:
     createdBy: ctx.actor.name,
     approvedAt: ctx.now,
     notes: notes.join(" "),
-    migration: { source: opts.source, sourceRow: row.sn, importedAt: ctx.now },
+    migration: { source: opts.source, sourceRow: row.sn, importedAt: ctx.now, ...(row.accountOfficer.trim() ? { accountOfficerName: row.accountOfficer.trim() } : {}) },
   };
   ctx.db.investments.unshift(inv);
   audit(ctx, { action: "INVESTMENT_MIGRATED", entityType: "Investment", entityId: inv.id, entityLabel: inv.ref, summary: `Migrated ${row.name} ${formatMoney(c, row.amount)} at ${row.annualRatePercent}% from ${opts.source} row ${row.sn}${notes.length ? ` (${notes.length} note(s))` : ""}` });

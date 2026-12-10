@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Layers, Plus, Power, Rocket, Save, Trash2 } from "lucide-react";
 import {
+  Checkbox,
   Alert,
   Badge,
   Button,
@@ -101,6 +102,7 @@ function ProductForm({ existing }: { existing?: LoanProduct }) {
     existing ? structuredClone(existing) : blankProduct(db.config.settings.currencyCode, fmt.businessDate, lk.repaymentFrequencies[0]?.code ?? "", lk.interestMethods[0]?.code ?? "", lk.borrowerTypes[0]?.code ?? ""),
   );
   const [showErrors, setShowErrors] = useState(false);
+  const pendingChange = existing ? db.requests.find((q) => q.status === "PENDING" && q.action === "CONFIG_CHANGE" && q.entityId === existing.id) : undefined;
   const [sample, setSample] = useState({ amount: existing ? fmt.major(existing.principalMin) : 100_000, tenure: existing?.tenureMin ?? 6 });
 
   const errors = validateProduct(db.config, p);
@@ -110,6 +112,8 @@ function ProductForm({ existing }: { existing?: LoanProduct }) {
   const moneyNull = (v: RuleValue) => (typeof v === "number" ? fmt.toMinor(v) : null);
   const num = (v: RuleValue) => (typeof v === "number" ? v : 0);
   const numNull = (v: RuleValue) => (typeof v === "number" ? v : null);
+  const tenureUnitLabel = p.tenureUnit ? fmt.lookup("tenorUnits", p.tenureUnit).toLowerCase() : "installments";
+  const bandOptions = (db.config.bureauProfiles.find((b) => b.active)?.scoreBands ?? []).map((b) => ({ value: b.label, label: `${b.label} (${b.min}–${b.max})` }));
   const money = { currency: fmt.currencyCode, currencySymbol: fmt.currencySymbol };
 
   const preview = useMemo(() => {
@@ -164,6 +168,19 @@ function ProductForm({ existing }: { existing?: LoanProduct }) {
         }
       />
 
+      {existing && pendingChange && (
+        <Alert tone="info" title="Change pending approval" action={<Button as={Link} href="/approvals" size="small" variant="tertiary">Open approvals</Button>}>
+          {pendingChange.makerName} submitted changes to this product on {fmt.dateTime(pendingChange.createdAt)}. They apply after a second administrator approves.
+        </Alert>
+      )}
+      {existing?.scheduled && (
+        <Alert tone="info" title={`Version scheduled for ${fmt.date(existing.scheduled.product.effectiveFrom)}`}>
+          {existing.scheduled.requestedBy} saved a new version effective {fmt.date(existing.scheduled.product.effectiveFrom)}. New applications use the current version until then; existing loans keep their contracted terms.
+        </Alert>
+      )}
+      {existing?.status === "ACTIVE" && !pendingChange && db.config.workflows.some((w) => w.action === "CONFIG_CHANGE" && w.enabled) && (
+        <Alert tone="info">This product is live: saved changes go to a second administrator for approval. Set a later effective date to schedule them.</Alert>
+      )}
       {existing?.status === "PENDING_ACTIVATION" && (
         <Alert tone="info" title="Activation pending checker approval" action={<Button as={Link} href="/approvals" size="small" variant="tertiary">Open approvals</Button>}>
           A second administrator must approve this activation before the product is available for applications.
@@ -215,16 +232,28 @@ function ProductForm({ existing }: { existing?: LoanProduct }) {
           <Field label="Maximum principal" required>
             <RuleValueInput type="money" {...money} value={fmt.major(p.principalMax)} disabled={!editable} onChange={(v) => set("principalMax", moneyIn(v))} />
           </Field>
-          <Field label="Minimum tenure (installments)" required>
+          <Field label="Tenure unit" htmlFor="tunit" description="Unit of the tenure bounds and of an application's tenure">
+            <Select
+              id="tunit"
+              value={p.tenureUnit ?? ""}
+              disabled={!editable}
+              options={[{ value: "", label: "Installments" }, ...fmt.options("tenorUnits")]}
+              onChange={(e) => set("tenureUnit", e.target.value || undefined)}
+            />
+          </Field>
+          <Field label={`Minimum tenure (${tenureUnitLabel})`} required>
             <RuleValueInput type="number" integer min={1} value={p.tenureMin} disabled={!editable} onChange={(v) => set("tenureMin", num(v))} />
           </Field>
-          <Field label="Maximum tenure (installments)" required>
+          <Field label={`Maximum tenure (${tenureUnitLabel})`} required>
             <RuleValueInput type="number" integer min={1} value={p.tenureMax} disabled={!editable} onChange={(v) => set("tenureMax", num(v))} />
           </Field>
           <Field label="Repayment frequency" htmlFor="freq">
             <Select id="freq" value={p.frequency} disabled={!editable} options={fmt.options("repaymentFrequencies")} onChange={(e) => set("frequency", e.target.value)} />
           </Field>
-          <Field label="Grace period" description="Days after due date before an installment is overdue">
+          <Field label="First repayment grace" description="Moratorium: days added before the first installment period starts">
+            <RuleValueInput type="number" integer min={0} unit="days" value={p.firstRepaymentGraceDays ?? 0} disabled={!editable} onChange={(v) => set("firstRepaymentGraceDays", num(v) || undefined)} />
+          </Field>
+          <Field label="Late payment grace" description="Days after a due date before an installment is overdue">
             <RuleValueInput type="number" integer min={0} unit="days" value={p.gracePeriodDays} disabled={!editable} onChange={(v) => set("gracePeriodDays", num(v))} />
           </Field>
         </Grid>
@@ -398,8 +427,47 @@ function ProductForm({ existing }: { existing?: LoanProduct }) {
               <Field label="Maximum bureau defaults">
                 <RuleValueInput type="number" integer min={0} value={p.eligibility.maxBureauDefaults} disabled={!editable} onChange={(v) => setElig("maxBureauDefaults", numNull(v))} />
               </Field>
+              <Field label="Minimum operating tenure" description="Business borrowers: years since start of trading">
+                <RuleValueInput type="number" min={0} unit="years" value={p.eligibility.minOperatingYears ?? null} disabled={!editable} onChange={(v) => setElig("minOperatingYears", numNull(v))} />
+              </Field>
+              <Field label="Maximum total exposure" description="Existing outstanding principal plus this loan">
+                <RuleValueInput type="money" {...money} value={p.eligibility.maxExposure == null ? null : fmt.major(p.eligibility.maxExposure)} disabled={!editable} onChange={(v) => setElig("maxExposure", moneyNull(v))} />
+              </Field>
+              <Field label="Collateral coverage" description="Verified collateral as a percent of principal; empty = any verified collateral">
+                <RuleValueInput type="percent" min={0} value={p.eligibility.collateralCoverageRatio ?? null} disabled={!editable} onChange={(v) => setElig("collateralCoverageRatio", numNull(v))} />
+              </Field>
+              <Field label="Minimum risk band" htmlFor="band" description="Score band on the active bureau profile">
+                <Select
+                  id="band"
+                  value={p.eligibility.minRiskBand ?? ""}
+                  disabled={!editable}
+                  options={[{ value: "", label: "No band rule" }, ...bandOptions]}
+                  onChange={(e) => setElig("minRiskBand", e.target.value || null)}
+                />
+              </Field>
+              <Field label="Report validity override" description="Days a bureau report stays valid for this product; empty = connector setting">
+                <RuleValueInput type="number" integer min={0} unit="days" value={p.eligibility.bureauValidityDays ?? null} disabled={!editable} onChange={(v) => setElig("bureauValidityDays", numNull(v))} />
+              </Field>
+              <Field label="Required loan documents" description="Must be verified on each application">
+                <div className="flex flex-col gap-1">
+                  {fmt.options("documentTypes").map((o) => (
+                    <Checkbox
+                      key={o.value}
+                      label={o.label}
+                      checked={(p.eligibility.requiredLoanDocuments ?? []).includes(o.value)}
+                      disabled={!editable}
+                      onChange={(e) => {
+                        const cur = p.eligibility.requiredLoanDocuments ?? [];
+                        setElig("requiredLoanDocuments", e.target.checked ? [...cur, o.value] : cur.filter((c) => c !== o.value));
+                      }}
+                    />
+                  ))}
+                </div>
+              </Field>
               <Switch label="Credit bureau check required" description="Invoke the bureau connector during eligibility evaluation" checked={p.eligibility.bureauCheckRequired} disabled={!editable} onCheckedChange={(c) => setElig("bureauCheckRequired", c)} />
+              <Switch label="Registered lien required" description="Only collateral with a registered lien counts" checked={!!p.eligibility.collateralLienRequired} disabled={!editable} onCheckedChange={(c) => setElig("collateralLienRequired", c)} />
               <Switch label="Automated evaluation on submit" description="Run eligibility rules as soon as an application is submitted" checked={p.eligibility.automatedOnSubmit} disabled={!editable} onCheckedChange={(c) => setElig("automatedOnSubmit", c)} />
+              <Switch label="Automated evaluation on review" description="Run eligibility rules again when the application moves to Under Review" checked={!!p.eligibility.automatedOnReview} disabled={!editable} onCheckedChange={(c) => setElig("automatedOnReview", c)} />
             </Grid>
           </CardContent>
         </Card>
