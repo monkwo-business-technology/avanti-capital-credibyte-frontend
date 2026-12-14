@@ -77,10 +77,10 @@ export function DashboardView() {
       />
 
       <Grid columns={{ base: 1, sm: 2, xl: 4 }} gap="medium">
-        <StatCard label="Total disbursed" value={fmt.compact(s.totalDisbursed)} hint={`${s.disbursedCount} loans`} icon={<Banknote className="size-5" />} onActivate={open("kpis", "totalDisbursed")} activateLabel="Show breakdown" />
-        <StatCard label="Outstanding principal" value={fmt.compact(s.outstandingPrincipal)} hint={`${(s.countsByStatus.ACTIVE ?? 0) + (s.countsByStatus.DELINQUENT ?? 0) + (s.countsByStatus.RESTRUCTURED ?? 0)} loans in servicing`} icon={<Landmark className="size-5" />} tone="accent" onActivate={open("kpis", "outstandingPrincipal")} activateLabel="Show breakdown" />
-        <StatCard label="Portfolio at risk" value={fmt.percent(Number(parPct.toFixed(1)))} hint={`${fmt.compact(s.overdue)} overdue`} icon={<AlertTriangle className="size-5" />} tone={parPct > 10 ? "danger" : "warning"} onActivate={open("kpis", "portfolioAtRisk")} activateLabel="Show breakdown" />
-        <StatCard label="Interest & fees collected" value={fmt.compact(s.interestCollected + s.feesCollected + s.upfrontFees)} hint={`${fmt.compact(s.penaltiesCollected)} penalties`} icon={<PiggyBank className="size-5" />} tone="success" onActivate={open("kpis", "income")} activateLabel="Show breakdown" />
+        <StatCard label="Total disbursed" value={fmt.compact(s.totalDisbursed)} hint={`${s.disbursedCount} loans`} icon={<Banknote className="size-5" />} onClick={open("kpis", "totalDisbursed")} />
+        <StatCard label="Outstanding principal" value={fmt.compact(s.outstandingPrincipal)} hint={`${(s.countsByStatus.ACTIVE ?? 0) + (s.countsByStatus.DELINQUENT ?? 0) + (s.countsByStatus.RESTRUCTURED ?? 0)} loans in servicing`} icon={<Landmark className="size-5" />} tone="accent" onClick={open("kpis", "outstandingPrincipal")} />
+        <StatCard label="Portfolio at risk" value={fmt.percent(Number(parPct.toFixed(1)))} hint={`${fmt.compact(s.overdue)} overdue`} icon={<AlertTriangle className="size-5" />} tone={parPct > 10 ? "danger" : "warning"} onClick={open("kpis", "portfolioAtRisk")} />
+        <StatCard label="Interest & fees collected" value={fmt.compact(s.interestCollected + s.feesCollected + s.upfrontFees)} hint={`${fmt.compact(s.penaltiesCollected)} penalties`} icon={<PiggyBank className="size-5" />} tone="success" onClick={open("kpis", "income")} />
       </Grid>
 
       <Grid columns={{ base: 1, lg: 2 }} gap="medium">
