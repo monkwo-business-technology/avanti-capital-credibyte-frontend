@@ -61,7 +61,7 @@ export function DashboardDrilldown({ request, onClose }: { request: DrilldownReq
       onOpenChange={(open) => !open && onClose()}
       title={data?.title ?? "Breakdown"}
       description={data ? `${data.description} ${data.rows.length} record(s).` : undefined}
-      size="large"
+      size="xlarge"
     >
       {state.status === "loading" && (
         <div className="flex justify-center py-10">
