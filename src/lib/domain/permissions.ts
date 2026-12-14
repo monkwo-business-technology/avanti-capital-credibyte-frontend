@@ -22,6 +22,12 @@ export const permissionModules = [
 
 export const permissions = [
   { key: "dashboard.view", label: "View dashboard", module: "dashboard", level: "view" },
+  // Drill-down into the records behind each dashboard figure, one permission per widget (see drilldown.ts).
+  { key: "dashboard.drilldown.kpis", label: "Drill into dashboard KPI tiles", module: "dashboard", level: "view" },
+  { key: "dashboard.drilldown.monthly", label: "Drill into monthly disbursements and collections", module: "dashboard", level: "view" },
+  { key: "dashboard.drilldown.status", label: "Drill into loans by status", module: "dashboard", level: "view" },
+  { key: "dashboard.drilldown.aging", label: "Drill into aging buckets", module: "dashboard", level: "view" },
+  { key: "dashboard.drilldown.queues", label: "Drill into work queues", module: "dashboard", level: "view" },
   { key: "borrowers.view", label: "View borrowers", module: "borrowers", level: "view" },
   { key: "borrowers.create", label: "Register borrowers", module: "borrowers", level: "edit" },
   { key: "borrowers.edit", label: "Edit borrower profiles", module: "borrowers", level: "edit" },
