@@ -25,7 +25,7 @@ import {
   TableRow,
 } from "@credigit/web-ui";
 
-import { positionOf } from "@/lib/domain/commands";
+import { isServicing, positionOf } from "@/lib/domain/commands";
 import { drilldownPermission, type DrilldownRequest, type DrilldownWidget } from "@/lib/domain/drilldown";
 import { portfolioSummary } from "@/lib/domain/portfolio";
 import { useCurrentUser, useDb, useFormat } from "@/lib/store/hooks";
@@ -78,7 +78,7 @@ export function DashboardView() {
 
       <Grid columns={{ base: 1, sm: 2, xl: 4 }} gap="medium">
         <StatCard label="Total disbursed" value={fmt.compact(s.totalDisbursed)} hint={`${s.disbursedCount} loans`} icon={<Banknote className="size-5" />} onClick={open("kpis", "totalDisbursed")} />
-        <StatCard label="Outstanding principal" value={fmt.compact(s.outstandingPrincipal)} hint={`${(s.countsByStatus.ACTIVE ?? 0) + (s.countsByStatus.DELINQUENT ?? 0) + (s.countsByStatus.RESTRUCTURED ?? 0)} loans in servicing`} icon={<Landmark className="size-5" />} tone="accent" onClick={open("kpis", "outstandingPrincipal")} />
+        <StatCard label="Outstanding principal" value={fmt.compact(s.outstandingPrincipal)} hint={`${db.loans.filter(isServicing).length} loans in servicing`} icon={<Landmark className="size-5" />} tone="accent" onClick={open("kpis", "outstandingPrincipal")} />
         <StatCard label="Portfolio at risk" value={fmt.percent(Number(parPct.toFixed(1)))} hint={`${fmt.compact(s.overdue)} overdue`} icon={<AlertTriangle className="size-5" />} tone={parPct > 10 ? "danger" : "warning"} onClick={open("kpis", "portfolioAtRisk")} />
         <StatCard label="Interest & fees collected" value={fmt.compact(s.interestCollected + s.feesCollected + s.upfrontFees)} hint={`${fmt.compact(s.penaltiesCollected)} penalties`} icon={<PiggyBank className="size-5" />} tone="success" onClick={open("kpis", "income")} />
       </Grid>
@@ -152,7 +152,7 @@ export function DashboardView() {
               <TableBody>
                 <QueueRow href="/applications" icon={<FileText className="size-4" />} label="Applications in underwriting" items={pipeline.length} value={fmt.money(pipeline.reduce((a, l) => a + l.requestedAmount, 0))} onDrill={open("queues", "underwriting")} />
                 <QueueRow href="/disbursements" icon={<Wallet className="size-4" />} label="Approved, awaiting disbursement" items={s.countsByStatus.APPROVED ?? 0} value={fmt.money(db.loans.filter((l) => l.status === "APPROVED").reduce((a, l) => a + (l.approvedAmount ?? 0), 0))} onDrill={open("queues", "awaitingDisbursement")} />
-                <QueueRow href="/collections" icon={<TrendingUp className="size-4" />} label="Delinquent loans" items={s.countsByStatus.DELINQUENT ?? 0} value={fmt.money(s.overdue)} onDrill={open("queues", "delinquent")} />
+                <QueueRow href="/collections" icon={<TrendingUp className="size-4" />} label="Past-due loans" items={s.overdueCount} value={fmt.money(s.overdue)} onDrill={open("queues", "delinquent")} />
                 <QueueRow href="/approvals" icon={<ClipboardCheck className="size-4" />} label="Maker-checker approvals" items={pendingApprovals.length} value="—" onDrill={open("queues", "approvals")} />
               </TableBody>
             </Table>

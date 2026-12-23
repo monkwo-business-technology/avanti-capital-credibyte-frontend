@@ -68,7 +68,9 @@ for (const profile of ["avanti", "demo-scenarios"] as const) {
       const pipeline = db.loans.filter((l) => ["SUBMITTED", "UNDER_REVIEW"].includes(l.status));
       assert.equal(drill("queues", "underwriting").totals.requested, pipeline.reduce((a, l) => a + l.requestedAmount, 0));
       assert.equal(drill("queues", "awaitingDisbursement").rows.length, s.countsByStatus.APPROVED ?? 0);
-      assert.equal(drill("queues", "delinquent").totals.overdue, s.overdue);
+      const pastDue = drill("queues", "delinquent");
+      assert.equal(pastDue.totals.overdue, s.overdue);
+      assert.equal(pastDue.rows.length, s.overdueCount, "the row's count and amount cover the same loans");
       assert.equal(drill("queues", "approvals").rows.length, db.requests.filter((r) => r.status === "PENDING").length);
       for (const q of drilldownQueues) assert.ok(drill("queues", q).title);
     });

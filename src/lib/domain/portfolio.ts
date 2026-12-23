@@ -8,6 +8,8 @@ export type PortfolioSummary = {
   disbursedCount: number;
   outstandingPrincipal: Minor;
   overdue: Minor;
+  /** Loans in servicing with an overdue amount (In arrears or Delinquent): the past-due work queue. */
+  overdueCount: number;
   /** Principal of loans with any DPD (Portfolio at Risk). */
   parPrincipal: Minor;
   interestCollected: Minor;
@@ -35,6 +37,7 @@ export function portfolioSummary(db: Db): PortfolioSummary {
     disbursedCount = 0,
     outstandingPrincipal = 0,
     overdue = 0,
+    overdueCount = 0,
     parPrincipal = 0,
     interestCollected = 0,
     feesCollected = 0,
@@ -64,6 +67,7 @@ export function portfolioSummary(db: Db): PortfolioSummary {
     if (!pos) continue;
     outstandingPrincipal += pos.principalOutstanding;
     overdue += pos.overdueAmount;
+    if (pos.overdueAmount > 0) overdueCount += 1;
     if (pos.maxDpd > 0) parPrincipal += pos.principalOutstanding;
     const bucket = agingBucketFor(db.config, pos.maxDpd);
     const b = buckets.find((x) => x.code === bucket?.code);
@@ -80,6 +84,7 @@ export function portfolioSummary(db: Db): PortfolioSummary {
     disbursedCount,
     outstandingPrincipal,
     overdue,
+    overdueCount,
     parPrincipal,
     interestCollected,
     feesCollected,
