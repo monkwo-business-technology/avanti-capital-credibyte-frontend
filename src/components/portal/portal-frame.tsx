@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { FilePlus2, FileText, Home, LogOut, ShieldCheck } from "lucide-react";
 import { Button, EmptyState } from "@credigit/web-ui";
 
@@ -22,15 +22,12 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const db = useDb();
   const { user, can } = useCurrentUser();
-  if (!user) {
-    router.replace("/login");
-    return null;
-  }
-  // Staff sign-ins use the staff workspace.
-  if (!user.borrowerId) {
-    router.replace("/");
-    return null;
-  }
+  // No sign-in → login; staff sign-ins use the staff workspace. Navigate after render, never during it.
+  const redirect = !user ? "/login" : !user.borrowerId ? "/" : null;
+  useEffect(() => {
+    if (redirect) router.replace(redirect);
+  }, [redirect, router]);
+  if (!user || redirect) return null;
   const borrower = db.borrowers.find((b) => b.id === user.borrowerId);
   const isActive = (href: string) => (href === "/portal" ? pathname === "/portal" || pathname.startsWith("/portal/loans") : pathname.startsWith(href));
 

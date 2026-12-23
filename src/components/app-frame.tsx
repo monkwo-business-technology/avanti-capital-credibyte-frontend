@@ -166,24 +166,23 @@ export function AppFrame({ children, Frame = SignedInFrame }: { children: ReactN
   const isClient = useIsClient();
   const sessionId = useSessionUserId();
   const router = useRouter();
+  const ready = isClient && sessionId !== undefined;
+  // No session → sign-in; first sign-in steps (new password, authenticator enrolment) come before the workspace.
+  const redirect = !ready ? null : !sessionId ? "/login" : pendingSignInStep();
 
-  if (!isClient || sessionId === undefined) {
+  // Navigate after render: updating the router while rendering AppFrame is not allowed.
+  useEffect(() => {
+    if (redirect) router.replace(`${redirect}?next=${encodeURIComponent(window.location.pathname)}`);
+  }, [redirect, router]);
+
+  if (!ready) {
     return (
       <div className="grid min-h-screen place-items-center bg-bg">
         <Spinner size="large" label="Loading workspace" />
       </div>
     );
   }
-  if (!sessionId) {
-    router.replace(`/login?next=${encodeURIComponent(window.location.pathname)}`);
-    return null;
-  }
-  // First sign-in steps (new password, authenticator enrolment) come before the workspace.
-  const step = pendingSignInStep();
-  if (step) {
-    router.replace(`${step}?next=${encodeURIComponent(window.location.pathname)}`);
-    return null;
-  }
+  if (redirect) return null;
   return <SnapshotGate Frame={Frame}>{children}</SnapshotGate>;
 }
 
@@ -249,15 +248,15 @@ function SignedInFrame({ children }: { children: ReactNode }) {
     return [...nav, ...borrowers, ...loans];
   }, [db, groups, can]);
 
-  if (!user) {
-    signOut();
-    return null;
-  }
-  // Borrower self-service sign-ins use the portal, never the staff workspace.
-  if (user.borrowerId) {
-    router.replace("/portal");
-    return null;
-  }
+  // Borrower self-service sign-ins use the portal, never the staff workspace. Side effects run after render.
+  const missingUser = !user;
+  const borrowerSignIn = !!user?.borrowerId;
+  useEffect(() => {
+    if (missingUser) signOut();
+    else if (borrowerSignIn) router.replace("/portal");
+  }, [missingUser, borrowerSignIn, router]);
+
+  if (!user || user.borrowerId) return null;
 
   const segments = pathname.split("/").filter(Boolean);
   const crumbs = segments.map((s) => breadcrumbLabels[s] ?? db.loans.find((l) => l.id === s)?.ref ?? db.borrowers.find((b) => b.id === s)?.ref ?? db.products.find((p) => p.id === s)?.code ?? db.investments.find((i) => i.id === s)?.ref ?? db.investors.find((i) => i.id === s)?.ref ?? s);
