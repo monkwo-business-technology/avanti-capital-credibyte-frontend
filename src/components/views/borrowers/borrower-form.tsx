@@ -6,9 +6,9 @@ import { mandatoryBorrowerFields, type BorrowerInput } from "@/lib/domain/comman
 import type { Borrower, Config } from "@/lib/domain/types";
 import type { Formatters } from "@/lib/store/hooks";
 
-export type BorrowerFormState = { name: string; primaryId: string; dateOfBirth: string; operatingSince: string; phone: string; email: string; address: string; employer: string; income: string; obligations: string };
+export type BorrowerFormState = { name: string; primaryId: string; dateOfBirth: string; operatingSince: string; phone: string; whatsappNumber: string; email: string; address: string; employer: string; income: string; obligations: string };
 
-export const emptyBorrowerForm: BorrowerFormState = { name: "", primaryId: "", dateOfBirth: "", operatingSince: "", phone: "", email: "", address: "", employer: "", income: "", obligations: "" };
+export const emptyBorrowerForm: BorrowerFormState = { name: "", primaryId: "", dateOfBirth: "", operatingSince: "", phone: "", whatsappNumber: "", email: "", address: "", employer: "", income: "", obligations: "" };
 
 export function borrowerFormFrom(b: Borrower, fmt: Formatters): BorrowerFormState {
   return {
@@ -17,6 +17,7 @@ export function borrowerFormFrom(b: Borrower, fmt: Formatters): BorrowerFormStat
     dateOfBirth: b.dateOfBirth ?? "",
     operatingSince: b.operatingSince ?? "",
     phone: b.phone,
+    whatsappNumber: b.whatsappNumber ?? "",
     email: b.email,
     address: b.address,
     employer: b.employer ?? "",
@@ -37,6 +38,7 @@ export function toBorrowerInput(config: Config, type: string, form: BorrowerForm
     dateOfBirth: ageAppliesFor(config, type) && form.dateOfBirth ? form.dateOfBirth : undefined,
     operatingSince: !ageAppliesFor(config, type) && form.operatingSince ? form.operatingSince : undefined,
     phone: form.phone.trim(),
+    whatsappNumber: form.whatsappNumber.trim() || undefined,
     email: form.email.trim(),
     address: form.address.trim(),
     employer: form.employer.trim() || undefined,
@@ -86,6 +88,9 @@ export function BorrowerFields({
         )}
         <Field label="Phone" {...req("phone")}>
           <Input type="tel" value={form.phone} onChange={set("phone")} />
+        </Field>
+        <Field label="WhatsApp number" description="Lets officers open a WhatsApp chat with the borrower; may differ from the phone number" {...req("whatsappNumber")}>
+          <Input type="tel" value={form.whatsappNumber} onChange={set("whatsappNumber")} />
         </Field>
         <Field label="Email" {...req("email")}>
           <Input type="email" value={form.email} onChange={set("email")} />

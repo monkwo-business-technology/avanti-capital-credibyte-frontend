@@ -6,6 +6,7 @@
 import * as cmd from "./commands";
 import * as identity from "./identity";
 import * as portal from "./portal";
+import * as reminders from "./reminders";
 import * as tr from "./treasury";
 
 function runEligibility(ctx: cmd.Ctx, loanId: string, opts: { forceFreshBureau?: boolean } = {}): cmd.CommandResult {
@@ -21,6 +22,18 @@ function bureauCheck(ctx: cmd.Ctx, borrowerId: string, opts: { loanId?: string }
 /** User-triggered delinquency run; never exposes the internal `system` bypass of the permission check. */
 function evaluateDelinquency(ctx: cmd.Ctx): cmd.CommandResult {
   return cmd.evaluateDelinquency(ctx);
+}
+
+/** User-triggered reminder run; never exposes the internal `system` bypass of the permission and on/off checks. */
+function runRepaymentReminders(ctx: cmd.Ctx): cmd.CommandResult {
+  return reminders.runRepaymentReminders(ctx);
+}
+
+/** Moving the business date ends the day: delinquency is evaluated, then the day's automatic reminders go out. */
+function setBusinessDate(ctx: cmd.Ctx, date: string): cmd.CommandResult {
+  const result = cmd.setBusinessDate(ctx, date);
+  const sent = reminders.runRepaymentReminders(ctx, { system: true });
+  return sent.sent ? { message: `${result.message} ${sent.message}` } : result;
 }
 
 export const commandRegistry = {
@@ -61,12 +74,14 @@ export const commandRegistry = {
   restructureLoan: cmd.restructureLoan,
   writeOffLoan: cmd.writeOffLoan,
   evaluateDelinquency,
+  sendRepaymentReminder: reminders.sendRepaymentReminder,
+  runRepaymentReminders,
   securityDepositAction: tr.securityDepositAction,
   // Approvals
   decideRequest: cmd.decideRequest,
   // Configuration
   updateSettings: cmd.updateSettings,
-  setBusinessDate: cmd.setBusinessDate,
+  setBusinessDate,
   upsertLookup: cmd.upsertLookup,
   saveAgingBuckets: cmd.saveAgingBuckets,
   setWorkflowEnabled: cmd.setWorkflowEnabled,

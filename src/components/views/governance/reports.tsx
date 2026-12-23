@@ -31,10 +31,13 @@ import {
   type DataTableColumn,
 } from "@credigit/web-ui";
 
+import { reportDrilldownPermission, type DrilldownRequest, type DrilldownWidget } from "@/lib/domain/drilldown";
 import { loanStatement, portfolioSummary, type StatementLine } from "@/lib/domain/portfolio";
 import type { BureauReport } from "@/lib/domain/types";
-import { useDb, useFormat } from "@/lib/store/hooks";
+import { useCurrentUser, useDb, useFormat } from "@/lib/store/hooks";
 import { bureauTones, loanStatusLabels, loanStatusTones } from "@/lib/ui/status";
+
+import { DashboardDrilldown } from "../dashboard-drilldown";
 
 export function ReportsView() {
   return (
@@ -63,19 +66,25 @@ function PortfolioReport() {
   const s = portfolioSummary(db);
   const par = s.outstandingPrincipal ? (s.parPrincipal / s.outstandingPrincipal) * 100 : 0;
   const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString(db.config.settings.locale, { month: "short", year: "2-digit", timeZone: "UTC" });
+  // Drill-down: clicking a figure lists the records behind it, for roles holding that widget's report permission.
+  const { can } = useCurrentUser();
+  const [drill, setDrill] = useState<DrilldownRequest | null>(null);
+  const drillable = (widget: DrilldownWidget) => !!reportDrilldownPermission[widget] && can(reportDrilldownPermission[widget]!);
+  const open = (widget: DrilldownWidget, key: string, series?: string) => (drillable(widget) ? () => setDrill({ widget, key, series }) : undefined);
+  const statusEntries = Object.entries(s.countsByStatus);
 
   return (
     <div className="flex flex-col gap-6">
       <p className="text-sm text-fg-muted">As of business date {fmt.date(fmt.businessDate)} · amounts in {fmt.currencyCode}</p>
       <Grid columns={{ base: 1, sm: 2, xl: 4 }} gap="medium">
-        <StatCard label="Total disbursed" value={fmt.money(s.totalDisbursed)} hint={`${s.disbursedCount} loans`} icon={<Banknote className="size-5" />} />
-        <StatCard label="Outstanding principal" value={fmt.money(s.outstandingPrincipal)} hint="Active, delinquent & restructured" icon={<Landmark className="size-5" />} tone="accent" />
-        <StatCard label="Total overdue" value={fmt.money(s.overdue)} hint={`PAR ${fmt.percent(Number(par.toFixed(2)))} · ${fmt.money(s.parPrincipal)} at risk`} icon={<AlertTriangle className="size-5" />} tone="danger" />
-        <StatCard label="Interest collected" value={fmt.money(s.interestCollected)} hint={`${fmt.money(s.principalCollected)} principal collected`} icon={<PiggyBank className="size-5" />} tone="success" />
-        <StatCard label="Fees collected" value={fmt.money(s.feesCollected + s.upfrontFees)} hint={`${fmt.money(s.upfrontFees)} upfront at disbursement`} icon={<Receipt className="size-5" />} tone="info" />
-        <StatCard label="Penalties collected" value={fmt.money(s.penaltiesCollected)} icon={<Scale className="size-5" />} tone="warning" />
-        <StatCard label="Written off" value={fmt.money(s.writtenOff)} hint={`${s.countsByStatus.WRITTEN_OFF ?? 0} loan(s)`} icon={<XCircle className="size-5" />} tone="neutral" />
-        <StatCard label="Portfolio at risk" value={fmt.percent(Number(par.toFixed(2)))} hint="Principal of loans with DPD > 0" icon={<AlertTriangle className="size-5" />} tone={par > 10 ? "danger" : "warning"} />
+        <StatCard onClick={open("kpis", "totalDisbursed")} label="Total disbursed" value={fmt.money(s.totalDisbursed)} hint={`${s.disbursedCount} loans`} icon={<Banknote className="size-5" />} />
+        <StatCard onClick={open("kpis", "outstandingPrincipal")} label="Outstanding principal" value={fmt.money(s.outstandingPrincipal)} hint="Active, delinquent & restructured" icon={<Landmark className="size-5" />} tone="accent" />
+        <StatCard onClick={open("kpis", "overdue")} label="Total overdue" value={fmt.money(s.overdue)} hint={`PAR ${fmt.percent(Number(par.toFixed(2)))} · ${fmt.money(s.parPrincipal)} at risk`} icon={<AlertTriangle className="size-5" />} tone="danger" />
+        <StatCard onClick={open("kpis", "interestCollected")} label="Interest collected" value={fmt.money(s.interestCollected)} hint={`${fmt.money(s.principalCollected)} principal collected`} icon={<PiggyBank className="size-5" />} tone="success" />
+        <StatCard onClick={open("kpis", "feesCollected")} label="Fees collected" value={fmt.money(s.feesCollected + s.upfrontFees)} hint={`${fmt.money(s.upfrontFees)} upfront at disbursement`} icon={<Receipt className="size-5" />} tone="info" />
+        <StatCard onClick={open("kpis", "penaltiesCollected")} label="Penalties collected" value={fmt.money(s.penaltiesCollected)} icon={<Scale className="size-5" />} tone="warning" />
+        <StatCard onClick={open("kpis", "writtenOff")} label="Written off" value={fmt.money(s.writtenOff)} hint={`${s.countsByStatus.WRITTEN_OFF ?? 0} loan(s)`} icon={<XCircle className="size-5" />} tone="neutral" />
+        <StatCard onClick={open("kpis", "portfolioAtRisk")} label="Portfolio at risk" value={fmt.percent(Number(par.toFixed(2)))} hint="Principal of loans with DPD > 0" icon={<AlertTriangle className="size-5" />} tone={par > 10 ? "danger" : "warning"} />
       </Grid>
 
       <Grid columns={{ base: 1, lg: 2 }} gap="medium">
@@ -86,8 +95,9 @@ function PortfolioReport() {
           <CardContent>
             <BarChart
               orientation="horizontal"
-              data={Object.entries(s.countsByStatus).map(([status, value]) => ({ label: loanStatusLabels[status] ?? status, value }))}
+              data={statusEntries.map(([status, value]) => ({ label: loanStatusLabels[status] ?? status, value }))}
               valueFormatter={(v) => String(v)}
+              onBarClick={drillable("status") ? (_, i) => setDrill({ widget: "status", key: statusEntries[i][0] }) : undefined}
             />
           </CardContent>
         </Card>
@@ -105,6 +115,7 @@ function PortfolioReport() {
               ]}
               valueFormatter={(v) => fmt.compact(fmt.toMinor(v))}
               label="Principal and overdue by aging bucket"
+              onBarClick={drillable("aging") ? (bar) => setDrill({ widget: "aging", key: s.buckets[bar.categoryIndex].code }) : undefined}
             />
           </CardContent>
         </Card>
@@ -136,7 +147,15 @@ function PortfolioReport() {
                       <StatusBadge status={b.code} label={b.label} tones={{ [b.code]: cfg?.tone ?? "neutral" }} />
                     </TableCell>
                     <TableCell numeric>{cfg ? `${cfg.minDpd}${cfg.maxDpd === null ? "+" : `–${cfg.maxDpd}`}` : "—"}</TableCell>
-                    <TableCell numeric>{b.count}</TableCell>
+                    <TableCell numeric>
+                      {drillable("aging") && b.count ? (
+                        <Button variant="text" size="small" onClick={() => setDrill({ widget: "aging", key: b.code })}>
+                          {b.count}
+                        </Button>
+                      ) : (
+                        b.count
+                      )}
+                    </TableCell>
                     <TableCell numeric>{fmt.money(b.principal)}</TableCell>
                     <TableCell numeric>{fmt.money(b.overdue)}</TableCell>
                     <TableCell numeric>{s.outstandingPrincipal ? fmt.percent(Number(((b.principal / s.outstandingPrincipal) * 100).toFixed(1))) : "—"}</TableCell>
@@ -161,9 +180,11 @@ function PortfolioReport() {
             yFormatter={(v) => fmt.compact(fmt.toMinor(v))}
             showLegend
             label="Monthly disbursements and collections"
+            onPointClick={drillable("monthly") ? (_, si, pi) => setDrill({ widget: "monthly", key: s.monthly[pi].month, series: si === 0 ? "disbursed" : "collected" }) : undefined}
           />
         </CardContent>
       </Card>
+      <DashboardDrilldown page="portfolio" request={drill} onClose={() => setDrill(null)} />
     </div>
   );
 }
