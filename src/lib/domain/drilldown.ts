@@ -1,15 +1,17 @@
 /**
- * Dashboard drill-down: the records behind each plotted dashboard figure. Every breakdown applies the same rules as
- * portfolioSummary, so its total equals the figure that was clicked. Which figures a role may open is configuration
- * (one permission per dashboard widget, see Roles & Permissions); the API checks it before computing.
+ * Drill-down: the records behind each plotted figure on the dashboard and the portfolio report. Every breakdown
+ * applies the same rules as portfolioSummary, so its total equals the figure that was clicked. Which figures a role may
+ * open is configuration (one permission per widget and page, see Roles & Permissions); the API checks it before
+ * computing.
  */
 import { agingBucketFor, DomainError, isServicing, positionOf } from "./commands";
 import type { Db, Loan } from "./types";
 
-/** Dashboard widgets that can be drilled into, each guarded by its own permission. */
+/** Widgets that can be drilled into, each guarded by its own permission per page. */
 export const drilldownWidgets = ["kpis", "monthly", "status", "aging", "queues"] as const;
 export type DrilldownWidget = (typeof drilldownWidgets)[number];
 
+/** Dashboard widget permissions. */
 export const drilldownPermission: Record<DrilldownWidget, string> = {
   kpis: "dashboard.drilldown.kpis",
   monthly: "dashboard.drilldown.monthly",
@@ -18,8 +20,32 @@ export const drilldownPermission: Record<DrilldownWidget, string> = {
   queues: "dashboard.drilldown.queues",
 };
 
-/** KPI tiles (widget "kpis"). */
-export const drilldownKpis = ["totalDisbursed", "outstandingPrincipal", "portfolioAtRisk", "income"] as const;
+/** Portfolio report (Reports → Portfolio summary) widget permissions; the report has no work queues. */
+export const reportDrilldownPermission: Partial<Record<DrilldownWidget, string>> = {
+  kpis: "reports.drilldown.kpis",
+  status: "reports.drilldown.status",
+  aging: "reports.drilldown.aging",
+  monthly: "reports.drilldown.monthly",
+};
+
+/**
+ * Pages offering drill-down: the permission needed to see the page and the per-widget permissions. The API path is
+ * /reports/{page}/drilldown/{widget}.
+ */
+export const drilldownPages = {
+  dashboard: { pagePermission: "dashboard.view", widgets: drilldownPermission as Partial<Record<DrilldownWidget, string>> },
+  portfolio: { pagePermission: "reports.view", widgets: reportDrilldownPermission },
+} as const;
+export type DrilldownPage = keyof typeof drilldownPages;
+
+/** Every drill-down permission across pages. */
+export const allDrilldownPermissions: string[] = Object.values(drilldownPages).flatMap((p) => Object.values(p.widgets) as string[]);
+
+/**
+ * KPI tiles (widget "kpis"). The dashboard shows the first four; the portfolio report also shows overdue, collected
+ * interest, fees and penalties, and written off.
+ */
+export const drilldownKpis = ["totalDisbursed", "outstandingPrincipal", "portfolioAtRisk", "income", "overdue", "interestCollected", "feesCollected", "penaltiesCollected", "writtenOff"] as const;
 /** Work queue rows (widget "queues"). */
 export const drilldownQueues = ["underwriting", "awaitingDisbursement", "delinquent", "approvals"] as const;
 /** Series of the monthly disbursements vs collections chart (widget "monthly"). */
@@ -121,8 +147,35 @@ function kpi(db: Db, key: string): Drilldown {
         rows.sort((a, b) => (b.cells.total as number) - (a.cells.total as number)),
       );
     }
+    case "overdue":
+      return build("Total overdue", "Loans in servicing with an overdue amount, and their principal outstanding.", positionColumns, positionRows(db, servicingPositions(db).filter((x) => x.pos.overdueAmount > 0)));
+    case "interestCollected":
+      return collected(db, "Interest collected", "Interest and principal from posted repayments, per loan.", [col("interest", "Interest", "money"), col("principal", "Principal", "money")], (s) => ({ interest: s.interest, principal: s.principal }), "interest");
+    case "feesCollected":
+      return collected(db, "Fees collected", "Fees from posted repayments plus upfront fees deducted at disbursement, per loan.", [col("fees", "Fees", "money"), col("upfront", "Upfront fees", "money"), col("total", "Total", "money")], (s) => ({ fees: s.fee, upfront: s.upfront, total: s.fee + s.upfront }), "total");
+    case "penaltiesCollected":
+      return collected(db, "Penalties collected", "Late-payment penalties from posted repayments, per loan.", [col("penalties", "Penalties", "money")], (s) => ({ penalties: s.penalty }), "penalties");
+    case "writtenOff": {
+      const rows = db.loans
+        .filter((l) => l.writeOff)
+        .map((l): DrilldownRow => ({ id: l.id, loanId: l.id, cells: { ...loanCells(db, l), date: l.writeOff!.at, reason: l.writeOff!.reason, principal: l.writeOff!.principal } }));
+      return build("Written off", "Loans written off and the principal written off.", [loanCol, borrowerCol, col("date", "Written off", "dateTime"), col("reason", "Reason"), col("principal", "Principal written off", "money")], rows.sort((a, b) => String(b.cells.date).localeCompare(String(a.cells.date))));
+    }
   }
-  throw new DomainError(`Unknown dashboard figure "${key}".`);
+  throw new DomainError(`Unknown figure "${key}".`);
+}
+
+type CollectedSums = { principal: number; interest: number; fee: number; penalty: number; upfront: number };
+
+/** Per-loan sums of posted repayment allocations (and upfront fees); loans where `sortKey` is zero are left out. */
+function collected(db: Db, title: string, description: string, columns: DrilldownColumn[], cells: (s: CollectedSums) => Record<string, number>, sortKey: string): Drilldown {
+  const rows = db.loans.flatMap((l): DrilldownRow[] => {
+    const posted = l.repayments.filter((r) => r.status === "POSTED");
+    const sum = (k: "principal" | "interest" | "fee" | "penalty") => posted.reduce((a, r) => a + r.allocation[k], 0);
+    const c = cells({ principal: sum("principal"), interest: sum("interest"), fee: sum("fee"), penalty: sum("penalty"), upfront: l.disbursement?.fees ?? 0 });
+    return c[sortKey] ? [{ id: l.id, loanId: l.id, cells: { ...loanCells(db, l), ...c } }] : [];
+  });
+  return build(title, description, [loanCol, borrowerCol, ...columns], rows.sort((a, b) => (b.cells[sortKey] as number) - (a.cells[sortKey] as number)));
 }
 
 function monthly(db: Db, month: string, series: string | undefined): Drilldown {
@@ -215,7 +268,7 @@ function queue(db: Db, key: string): Drilldown {
   throw new DomainError(`Unknown work queue "${key}".`);
 }
 
-/** The records behind one dashboard figure. Permission checks are the caller's (drilldownPermission). */
+/** The records behind one dashboard or report figure. Permission checks are the caller's (drilldownPages). */
 export function dashboardDrilldown(db: Db, req: DrilldownRequest): Drilldown {
   switch (req.widget) {
     case "kpis":

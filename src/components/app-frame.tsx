@@ -7,6 +7,7 @@ import {
   Banknote,
   BarChart3,
   Bell,
+  CalendarClock,
   ChevronDown,
   RefreshCw,
   DatabaseZap,
@@ -84,6 +85,7 @@ export function useNavGroups(): SideNavGroup[] {
         { href: "/loans/register", label: "Loan register", icon: <Table2 className={ic} />, permission: "applications.view" },
         { href: "/disbursements", label: "Disbursements", icon: <Banknote className={ic} />, badge: toDisburse || undefined, permission: "disbursements.execute" },
         { href: "/repayments", label: "Repayments", icon: <ReceiptText className={ic} />, permission: ["repayments.post", "reports.view"] },
+        { href: "/repayments/due", label: "Due & overdue", icon: <CalendarClock className={ic} />, permission: "repayments.due.view" },
         { href: "/collections", label: "Collections", icon: <PhoneCall className={ic} />, badge: delinquent || undefined, permission: "collections.view" },
       ],
     },
@@ -156,6 +158,7 @@ const breadcrumbLabels: Record<string, string> = {
   roles: "Roles & limits",
   brand: "Brand",
   new: "New",
+  due: "Due & overdue",
 };
 
 /**

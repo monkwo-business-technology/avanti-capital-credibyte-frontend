@@ -84,6 +84,22 @@ policies, KYC requirements, role permissions and approval limits, credit bureau 
 parameters (currency, minor units, rounding mode, business date). Loans snapshot the product terms at application
 time so later product edits never change contracted loans.
 
+### Drill-down, due repayments and reminders
+
+- **Drill-down.** Clicking a figure on the dashboard or on Reports → Portfolio summary opens the records behind it
+  (`src/lib/domain/drilldown.ts`, served by `GET /reports/{dashboard|portfolio}/drilldown/:widget`). Each widget has
+  its own permission per page (`dashboard.drilldown.*`, `reports.drilldown.*`), held by default by the System
+  Administrator only; grant them to other roles in Roles & limits.
+- **WhatsApp.** Borrowers have an optional WhatsApp number; it shows as a link that opens the installed WhatsApp app
+  (rules `borrowers.whatsapp.linkTemplate`, `borrowers.whatsapp.countryCode`; `src/lib/domain/whatsapp.ts`).
+- **Due & overdue** (`/repayments/due`, permission `repayments.due.view`): unpaid installments overdue, due today
+  and in the look-ahead windows of rule `repayments.due.windowsDays`, with the days difference.
+- **Repayment reminders** (`src/lib/domain/reminders.ts`): officers with `repayments.reminders.send` send one by
+  e-mail and/or SMS from the Due & overdue page; automatic reminders follow the "Repayment reminders" business
+  rules (on/off, channels, days before the due date, on the due date, every N days while overdue, stop after N days)
+  and run when the business date moves and on the API timer (`REMINDERS_POLL_MS`), at most once per loan per
+  business date. Messages use the "Repayment reminder" templates under Administration → Notifications.
+
 ### Money
 
 All amounts are integers in the currency minor unit; rounding uses the configured mode and the last installment

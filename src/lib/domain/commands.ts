@@ -314,6 +314,7 @@ export const borrowerFieldLabels: Record<string, string> = {
   dateOfBirth: "Date of birth",
   operatingSince: "Operating since",
   phone: "Phone",
+  whatsappNumber: "WhatsApp number",
   email: "Email",
   address: "Address",
   employer: "Employer / sector",
@@ -339,6 +340,8 @@ export function validateBorrower(config: Config, input: BorrowerInput): string[]
     if (missing && field !== "primaryId") errors.push(`${borrowerFieldLabels[field]} is required.`);
   }
   if (input.monthlyIncome < 0 || input.monthlyObligations < 0) errors.push("Income and obligations cannot be negative.");
+  const whatsapp = input.whatsappNumber?.trim();
+  if (whatsapp && (!/^\+?[\d\s()-]+$/.test(whatsapp) || whatsapp.replace(/\D/g, "").length < 7)) errors.push("WhatsApp number must be a phone number (digits, optionally starting with +).");
   return errors;
 }
 
@@ -382,7 +385,7 @@ export function updateBorrower(ctx: Ctx, borrowerId: string, input: BorrowerInpu
   const errors = validateBorrower(ctx.db.config, { ...input, primaryId });
   if (errors.length) throw new DomainError(errors.join(" "));
   const next: Borrower = { ...b, ...input, primaryId };
-  const changes = diff(b, next, ["type", "name", "primaryId", "dateOfBirth", "operatingSince", "phone", "email", "address", "employer", "monthlyIncome", "monthlyObligations", "accountOfficerId"]);
+  const changes = diff(b, next, ["type", "name", "primaryId", "dateOfBirth", "operatingSince", "phone", "whatsappNumber", "email", "address", "employer", "monthlyIncome", "monthlyObligations", "accountOfficerId"]);
   if (!changes.length) return { message: "No changes to save." };
   Object.assign(b, next);
   audit(ctx, { action: "BORROWER_UPDATED", entityType: "Borrower", entityId: b.id, entityLabel: b.ref, summary: `Updated borrower ${b.name} (${b.ref})`, changes });

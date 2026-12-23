@@ -346,6 +346,8 @@ export type Borrower = {
   /** Business borrowers: date of incorporation / start of trading (operating tenure rule). */
   operatingSince?: IsoDate;
   phone: string;
+  /** WhatsApp number for officer outreach (opens the installed WhatsApp app); may differ from `phone`. */
+  whatsappNumber?: string;
   email: string;
   address: string;
   employer?: string;
@@ -596,6 +598,8 @@ export type Loan = {
   paymentInstructions?: PaymentInstruction[];
   /** Collections escalations, latest first. */
   escalations?: Escalation[];
+  /** Repayment reminders sent to the borrower (manual or automatic), latest first. */
+  reminders?: RepaymentReminder[];
   /** Loan ledger: balanced journal entries for disbursement, repayments, reversals, waivers and write-off. */
   journal?: JournalEntry[];
   createdAt: IsoDateTime;
@@ -607,6 +611,24 @@ export type Loan = {
   securityDeposit?: { amount: Minor; status: "HELD" | "REFUNDED" | "APPLIED"; heldSince: IsoDate; settledAt?: IsoDateTime; settledBy?: string };
   /** Present on loans brought in from a legacy register (opening position at cut-over). */
   migration?: LoanMigration;
+};
+
+/**
+ * One repayment reminder for one installment. `daysToDue` is days from the business date to the due date (negative
+ * when overdue). Automatic reminders are sent at most once per installment per business date.
+ */
+export type RepaymentReminder = {
+  id: string;
+  installmentNo: number;
+  dueDate: IsoDate;
+  /** Business date the reminder was sent on. */
+  date: IsoDate;
+  daysToDue: number;
+  amountDue: Minor;
+  channels: NotificationChannel[];
+  trigger: "MANUAL" | "AUTOMATIC";
+  at: IsoDateTime;
+  by: string;
 };
 
 export type LoanMigration = {

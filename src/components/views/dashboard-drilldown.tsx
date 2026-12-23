@@ -5,17 +5,18 @@ import { useEffect, useState } from "react";
 import { Alert, Drawer, EmptyState, Spinner, StatusBadge, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@credigit/web-ui";
 
 import { api, ApiError } from "@/lib/api/client";
-import type { Drilldown, DrilldownColumn, DrilldownRequest } from "@/lib/domain/drilldown";
+import type { Drilldown, DrilldownColumn, DrilldownPage, DrilldownRequest } from "@/lib/domain/drilldown";
 import { useCurrentUser, useFormat } from "@/lib/store/hooks";
 import { loanStatusLabels, loanStatusTones } from "@/lib/ui/status";
 
 type State = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; data: Drilldown };
 
 /**
- * Side panel listing the records behind one dashboard figure. The API checks the widget's drill-down permission and
- * computes the breakdown from the same data as the dashboard, so the total matches the figure that was clicked.
+ * Side panel listing the records behind one dashboard or report figure. The API checks the page's drill-down
+ * permission for the widget and computes the breakdown from the same data as the page, so the total matches the figure
+ * that was clicked.
  */
-export function DashboardDrilldown({ request, onClose }: { request: DrilldownRequest | null; onClose: () => void }) {
+export function DashboardDrilldown({ request, onClose, page = "dashboard" }: { request: DrilldownRequest | null; onClose: () => void; page?: DrilldownPage }) {
   const fmt = useFormat();
   const { can } = useCurrentUser();
   // The outcome belongs to the request it answered; a newer request shows as loading until its own answer arrives.
@@ -27,13 +28,13 @@ export function DashboardDrilldown({ request, onClose }: { request: DrilldownReq
     let live = true;
     const done = (next: State) => live && setResult({ request, state: next });
     const query = new URLSearchParams({ key: request.key, ...(request.series ? { series: request.series } : {}) });
-    api<Drilldown>(`/reports/dashboard/drilldown/${encodeURIComponent(request.widget)}?${query}`)
+    api<Drilldown>(`/reports/${page}/drilldown/${encodeURIComponent(request.widget)}?${query}`)
       .then((data) => done({ status: "ready", data }))
       .catch((e: unknown) => done({ status: "error", message: e instanceof ApiError ? e.message : "The breakdown could not be loaded." }));
     return () => {
       live = false;
     };
-  }, [request]);
+  }, [request, page]);
 
   const data = state.status === "ready" ? state.data : null;
   const cell = (c: DrilldownColumn, v: string | number | null | undefined) => {

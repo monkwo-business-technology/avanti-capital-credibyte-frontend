@@ -19,6 +19,7 @@ export const notificationEvents: NotificationEventDef[] = [
   { event: "loan.inArrears", label: "Loan in arrears", audiences: ["BORROWER", "STAFF"], placeholders: loan },
   { event: "loan.delinquent", label: "Loan delinquent", audiences: ["BORROWER", "STAFF"], placeholders: loan },
   { event: "repayment.posted", label: "Repayment posted", audiences: ["BORROWER"], placeholders: [...loan, "reference"] },
+  { event: "repayment.reminder", label: "Repayment reminder", audiences: ["BORROWER"], placeholders: [...loan, "amountDue", "dueDate", "dueText", "installmentNo"] },
   { event: "repayment.reversed", label: "Repayment reversed", audiences: ["BORROWER"], placeholders: [...loan, "reference", "reason"] },
   { event: "payment.confirmed", label: "Reported payment confirmed", audiences: ["BORROWER"], placeholders: [...loan, "reference"] },
   { event: "payment.rejected", label: "Reported payment rejected", audiences: ["BORROWER"], placeholders: [...loan, "reference", "reason"] },

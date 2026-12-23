@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import { fixtureDb } from "../mock/testing-fixtures";
 import { seedRoles } from "../mock/seed-config";
 import { DomainError } from "./commands";
-import { dashboardDrilldown, drilldownPermission, drilldownQueues, drilldownWidgets } from "./drilldown";
+import { allDrilldownPermissions, dashboardDrilldown, drilldownPermission, drilldownQueues, drilldownWidgets, reportDrilldownPermission } from "./drilldown";
 import { allPermissionKeys } from "./permissions";
 import { portfolioSummary } from "./portfolio";
 
@@ -27,6 +27,16 @@ for (const profile of ["avanti", "demo-scenarios"] as const) {
       const income = drill("kpis", "income");
       assert.equal(income.totals.total, s.interestCollected + s.feesCollected + s.upfrontFees);
       assert.equal(income.totals.penalties, s.penaltiesCollected);
+    });
+
+    it("portfolio report KPI tiles add up to the figures shown", () => {
+      assert.equal(drill("kpis", "overdue").totals.overdue, s.overdue);
+      assert.equal(drill("kpis", "interestCollected").totals.interest, s.interestCollected);
+      assert.equal(drill("kpis", "feesCollected").totals.total, s.feesCollected + s.upfrontFees);
+      assert.equal(drill("kpis", "penaltiesCollected").totals.penalties, s.penaltiesCollected);
+      const writtenOff = drill("kpis", "writtenOff");
+      assert.equal(writtenOff.totals.principal, s.writtenOff);
+      assert.equal(writtenOff.rows.length, db.loans.filter((l) => l.writeOff).length);
     });
 
     it("monthly bars add up to each month's disbursed and collected amounts", () => {
@@ -77,7 +87,8 @@ describe("dashboard drill-down guards", () => {
   });
 
   it("every widget has a catalogued permission held by default only by the System Administrator", () => {
-    const keys = drilldownWidgets.map((w) => drilldownPermission[w]);
+    const keys = [...drilldownWidgets.map((w) => drilldownPermission[w]), ...(Object.values(reportDrilldownPermission) as string[])];
+    assert.deepEqual([...keys].sort(), [...allDrilldownPermissions].sort());
     for (const k of keys) assert.ok(allPermissionKeys.includes(k), k);
     for (const role of seedRoles()) {
       const held = keys.filter((k) => role.permissions.includes(k));

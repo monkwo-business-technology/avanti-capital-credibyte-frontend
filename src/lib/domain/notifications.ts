@@ -5,6 +5,7 @@
  */
 import { formatMoney } from "./commands";
 import type { Db, Loan, NotificationAudience, NotificationChannel, User } from "./types";
+import { dueText } from "./reminders";
 import { currentStep } from "./workflow";
 
 export type OutboxMessage = {
@@ -59,9 +60,10 @@ export function deriveNotifications(before: Db, after: Db): OutboxMessage[] {
   const seen = new Set<string>();
   const base: Values = { institution: after.config.settings.institutionName };
 
-  const emit = (event: string, people: Person[], values: Values, entityType: string, entityId: string) => {
+  /** `channels` limits the message to those channels (e.g. the channels a repayment reminder was sent on). */
+  const emit = (event: string, people: Person[], values: Values, entityType: string, entityId: string, channels?: NotificationChannel[]) => {
     for (const p of people) {
-      for (const t of templates.filter((x) => x.event === event && x.audience === p.audience)) {
+      for (const t of templates.filter((x) => x.event === event && x.audience === p.audience && (!channels || channels.includes(x.channel)))) {
         const recipient = t.channel === "EMAIL" ? p.email : p.phone;
         if (!recipient) continue;
         const key = `${event}|${t.channel}|${recipient}|${entityId}`;
@@ -112,6 +114,13 @@ export function deriveNotifications(before: Db, after: Db): OutboxMessage[] {
       const extra = { amount: formatMoney(after.config, r.amount), date: r.date, reference: r.reference };
       if (prev && !was && r.status === "POSTED") send("repayment.posted", customer, extra);
       if (was?.status === "POSTED" && r.status === "REVERSED") send("repayment.reversed", customer, { ...extra, reason: r.reversal?.reason });
+    }
+
+    const prevReminders = new Set((prev?.reminders ?? []).map((r) => r.id));
+    for (const r of loan.reminders ?? []) {
+      if (!prev || prevReminders.has(r.id)) continue;
+      const extra = { amountDue: formatMoney(after.config, r.amountDue), dueDate: r.dueDate, dueText: dueText(r.daysToDue), installmentNo: r.installmentNo };
+      emit("repayment.reminder", customer, { ...values, ...extra }, "Loan", loan.id, r.channels);
     }
 
     const prevInstructions = new Map((prev?.paymentInstructions ?? []).map((i) => [i.id, i]));

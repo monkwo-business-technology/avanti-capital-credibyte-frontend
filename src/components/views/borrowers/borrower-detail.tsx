@@ -42,6 +42,7 @@ import { borrowerExposure, isServicing, positionOf, requiredDocuments } from "@/
 import type { Borrower, BorrowerDocument } from "@/lib/domain/types";
 import { useCurrentUser, useDb, useFormat, useRun, useRunStrict, useUploadDocument } from "@/lib/store/hooks";
 import { DocumentFileLink } from "@/components/document-file-link";
+import { WhatsAppLink } from "@/components/whatsapp-link";
 import { bureauTones, kycTones, loanStatusLabels, loanStatusTones } from "@/lib/ui/status";
 
 import { UserDialog } from "../admin/users";
@@ -90,6 +91,7 @@ export function BorrowerDetailView({ id }: { id: string }) {
         facts={[
           { label: "Primary ID", value: borrower.primaryId, mono: true },
           { label: "Phone", value: borrower.phone },
+          ...(borrower.whatsappNumber ? [{ label: "WhatsApp", value: <WhatsAppLink number={borrower.whatsappNumber} /> }] : []),
           { label: ageApplies ? "Monthly income" : "Monthly revenue", value: fmt.money(borrower.monthlyIncome), mono: true },
           { label: "Risk tier", value: borrower.riskTier ? fmt.lookup("riskTiers", borrower.riskTier) : "Not rated" },
         ]}
@@ -171,6 +173,7 @@ function ProfileTab({ borrower, ageApplies }: { borrower: Borrower; ageApplies: 
             { label: ageApplies ? "Primary national ID" : "Registration number", value: borrower.primaryId, mono: true, copyValue: borrower.primaryId },
             ...(ageApplies ? [{ label: "Date of birth", value: fmt.date(borrower.dateOfBirth) }] : []),
             { label: "Phone", value: borrower.phone },
+            { label: "WhatsApp", value: <WhatsAppLink number={borrower.whatsappNumber} /> },
             { label: "Email", value: borrower.email },
             { label: "Address", value: borrower.address, span: 2 as const },
             { label: ageApplies ? "Employer" : "Industry / sector", value: borrower.employer },
