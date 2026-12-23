@@ -252,8 +252,8 @@ function queue(db: Db, key: string): Drilldown {
     }
     case "delinquent":
       return build(
-        "Delinquent loans",
-        "Loans in servicing that are past due, with their overdue amounts.",
+        "Past-due loans",
+        "Loans in servicing with an overdue amount (In arrears or Delinquent), with their overdue amounts.",
         positionColumns,
         positionRows(db, servicingPositions(db).filter((x) => x.pos.overdueAmount > 0)),
       );
