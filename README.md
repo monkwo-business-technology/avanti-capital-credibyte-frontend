@@ -102,7 +102,7 @@ time so later product edits never change contracted loans.
 
 ### User manual
 
-- **In the app:** Help → User manual (`/help`; borrowers: `/portal/help`), for signed-in users holding
+- **In the app:** Help → User manual (`/help`, also for borrowers), in its own frame: no application menu, a "Back" button and a side menu of chapters (or roles). For signed-in users holding
   `help.manual.view` (every shipped role; migration 015 grants it to existing roles). Tutorials can be filtered by
   role, chapter and search, and grouped by chapter or by role. "Download PDF" builds the selected role's manual in the
   browser.

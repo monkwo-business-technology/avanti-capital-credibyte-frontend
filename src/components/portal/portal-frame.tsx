@@ -14,7 +14,7 @@ const nav = [
   { href: "/portal", label: "My loans", icon: <Home className="size-4" />, permission: "portal.access" },
   { href: "/portal/apply", label: "Apply for a loan", icon: <FilePlus2 className="size-4" />, permission: "portal.applications.create" },
   { href: "/portal/documents", label: "My documents", icon: <FileText className="size-4" />, permission: "portal.documents.upload" },
-  { href: "/portal/help", label: "Help", icon: <BookOpen className="size-4" />, permission: "help.manual.view" },
+  { href: "/help", label: "Help", icon: <BookOpen className="size-4" />, permission: "help.manual.view" },
 ];
 
 /** Borrower self-service chrome (used inside AppFrame, which handles the session and snapshot). */
