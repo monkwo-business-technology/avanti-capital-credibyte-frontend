@@ -20,6 +20,7 @@ import {
   Select,
   Steps,
   SubmitButton,
+  TableOfContents,
 } from "@credigit/web-ui";
 
 import { byChapter, filterTopics } from "@/lib/manual/select";
@@ -34,25 +35,34 @@ const topicById = new Map(manualTopics.map((t) => [t.id, t]));
 /**
  * User manual: how-to tutorials filtered by role, chapter and search, grouped by chapter or by role, with a PDF of
  * the selected role's manual. Only signed-in users with "help.manual.view" reach it; a role's tutorials follow the
- * live role configuration. In the borrower portal (`portal`) it shows the signed-in borrower's role only.
+ * live role configuration. Borrower sign-ins see their own (self-service) role only. A side menu lists the chapters,
+ * or the roles when grouped by role, and highlights the one in view.
  */
-export function UserManualView({ portal = false }: { portal?: boolean }) {
+export function UserManualView() {
   const db = useDb();
   const fmt = useFormat();
   const { user, role: myRole, can } = useCurrentUser();
+  const portal = !!user?.borrowerId;
   const roles = useMemo(() => db.roles.filter((r) => r.status === "ACTIVE" && (!portal || r.id === user?.roleId)), [db.roles, portal, user?.roleId]);
   const [roleId, setRoleId] = useState<string>(myRole?.id ?? ALL);
   const [chapter, setChapter] = useState<string>(ALL);
   const [query, setQuery] = useState("");
   const [groupBy, setGroupBy] = useState<"chapter" | "role">("chapter");
 
-  if (!can("help.manual.view")) return <EmptyState title="No access" description="Reading the user manual needs the “Read the user manual” permission. Ask your administrator." />;
-
   const role: Role | undefined = portal ? myRole : roles.find((r) => r.id === roleId);
   const chapterId = chapter === ALL ? undefined : (chapter as ManualChapterId);
-  const visible = filterTopics(manualTopics, { role, chapter: chapterId, query });
   const byRole = !portal && groupBy === "role" && !role;
   const audienceLabel = role?.name ?? "All roles";
+  const { visible, groups } = useMemo(() => {
+    const visible = filterTopics(manualTopics, { role, chapter: chapterId, query });
+    const groups: Group[] = byRole
+      ? roles.map((r) => ({ anchor: `role-${r.id}`, title: r.name, description: r.description, topics: filterTopics(visible, { role: r }), showChapter: true })).filter((g) => g.topics.length > 0)
+      : byChapter(visible).map((g) => ({ anchor: `chapter-${g.chapter.id}`, title: g.chapter.label, topics: g.topics, showChapter: false }));
+    return { visible, groups };
+  }, [role, chapterId, query, byRole, roles]);
+  const menu = useMemo(() => groups.map((g) => ({ id: g.anchor, label: `${g.title} (${g.topics.length})` })), [groups]);
+
+  if (!can("help.manual.view")) return <EmptyState title="No access" description="Reading the user manual needs the “Read the user manual” permission. Ask your administrator." />;
 
   const downloadPdf = async () => {
     // Loaded on demand: the PDF library is only needed when someone downloads.
@@ -123,22 +133,31 @@ export function UserManualView({ portal = false }: { portal?: boolean }) {
 
       {visible.length === 0 ? (
         <EmptyState title="No tutorials found" description="Try other words, another chapter or “All roles”." />
-      ) : byRole ? (
-        roles.map((r) => {
-          const topics = filterTopics(visible, { role: r });
-          return topics.length ? <TopicGroup key={r.id} title={r.name} description={r.description} topics={topics} keyPrefix={r.id} showChapter /> : null;
-        })
       ) : (
-        byChapter(visible).map((g) => <TopicGroup key={g.chapter.id} title={g.chapter.label} topics={g.topics} keyPrefix={g.chapter.id} />)
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
+          <aside className="hidden lg:block">
+            <div className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
+              <TableOfContents title={byRole ? "Roles" : "Chapters"} items={menu} />
+            </div>
+          </aside>
+          <div className="flex min-w-0 flex-col gap-6">
+            {groups.map((g) => (
+              <TopicGroup key={g.anchor} group={g} />
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
 }
 
-function TopicGroup({ title, description, topics, keyPrefix, showChapter = false }: { title: string; description?: string; topics: ManualTopic[]; keyPrefix: string; showChapter?: boolean }) {
+type Group = { anchor: string; title: string; description?: string; topics: ManualTopic[]; showChapter: boolean };
+
+function TopicGroup({ group }: { group: Group }) {
+  const { anchor, title, description, topics, showChapter } = group;
   const chapterLabel = (id: ManualChapterId) => manualChapters.find((c) => c.id === id)?.label ?? id;
   return (
-    <Card>
+    <Card id={anchor} className="scroll-mt-20">
       <CardHeader layout="stack">
         <CardTitle>{title}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
@@ -148,8 +167,9 @@ function TopicGroup({ title, description, topics, keyPrefix, showChapter = false
           {topics.map((t) => (
             <AccordionItem
               key={t.id}
-              value={`${keyPrefix}:${t.id}`}
-              id={t.id}
+              value={`${anchor}:${t.id}`}
+              // Topic anchors (/help#topic-id) only where each topic appears once.
+              id={showChapter ? undefined : t.id}
               title={
                 <span className="flex flex-wrap items-center gap-2">
                   {t.title}
