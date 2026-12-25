@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Banknote,
+  BookOpen,
   BarChart3,
   Bell,
   CalendarClock,
@@ -127,6 +128,7 @@ export function useNavGroups(): SideNavGroup[] {
         { href: "/admin/brand", label: "Brand", icon: <Palette className={ic} />, permission: "brand.manage" },
       ],
     },
+    { label: "Help", items: [{ href: "/help", label: "User manual", icon: <BookOpen className={ic} />, permission: "help.manual.view" }] },
   ];
 }
 
@@ -158,6 +160,7 @@ const breadcrumbLabels: Record<string, string> = {
   roles: "Roles & limits",
   brand: "Brand",
   new: "New",
+  help: "User manual",
   due: "Due & overdue",
 };
 
@@ -286,6 +289,7 @@ function SignedInFrame({ children }: { children: ReactNode }) {
         { label: toggleLabel, icon: navLayout === "side" ? <PanelTop className="size-4" /> : <PanelLeft className="size-4" />, onSelect: toggleLayout },
         { label: "Account security", icon: <ShieldCheck className="size-4" />, onSelect: () => router.push("/account/security") },
         { label: "Change password", icon: <KeyRound className="size-4" />, onSelect: () => router.push("/change-password") },
+        ...(can("help.manual.view") ? [{ label: "User manual", icon: <BookOpen className="size-4" />, onSelect: () => router.push("/help") }] : []),
         { label: "Brand settings", icon: <Palette className="size-4" />, onSelect: () => router.push("/admin/brand") },
       ]}
       onSignOut={() => {

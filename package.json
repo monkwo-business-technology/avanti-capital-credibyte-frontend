@@ -15,11 +15,13 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "manual:pdf": "tsx scripts/manual-pdf.ts",
     "ui:refresh": "npm pack ../credibit--web-component --pack-destination vendor && npm install @credigit/web-ui@file:vendor/credigit-web-ui-0.1.0.tgz"
   },
   "dependencies": {
     "@azure/msal-browser": "5.31.0",
     "@credigit/web-ui": "file:vendor/credigit-web-ui-0.1.0.tgz",
+    "jspdf": "4.2.1",
     "lucide-react": "1.70.0",
     "next": "16.5.0",
     "react": "19.3.1",

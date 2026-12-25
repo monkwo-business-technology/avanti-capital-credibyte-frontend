@@ -100,6 +100,18 @@ time so later product edits never change contracted loans.
   and run when the business date moves and on the API timer (`REMINDERS_POLL_MS`), at most once per loan per
   business date. Messages use the "Repayment reminder" templates under Administration → Notifications.
 
+### User manual
+
+- **In the app:** Help → User manual (`/help`; borrowers: `/portal/help`), for signed-in users holding
+  `help.manual.view` (every shipped role; migration 015 grants it to existing roles). Tutorials can be filtered by
+  role, chapter and search, and grouped by chapter or by role. "Download PDF" builds the selected role's manual in the
+  browser.
+- **Content:** `src/lib/manual/topics.ts`, typed by `src/lib/manual/types.ts`. Each tutorial lists the permissions
+  that unlock it, never role names. The roles it appears under follow the live role configuration. Keep tutorials in
+  step with the screens when a feature changes. `manual.test.ts` checks ids, chapters, permission keys and links.
+- **PDF files for sharing:** `npm run manual:pdf [-- <dir>]` writes one PDF per shipped role plus "All roles" to
+  `manual-pdf/` (git-ignored).
+
 ### Money
 
 All amounts are integers in the currency minor unit; rounding uses the configured mode and the last installment

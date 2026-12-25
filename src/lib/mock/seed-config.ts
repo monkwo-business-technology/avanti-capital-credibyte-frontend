@@ -198,7 +198,7 @@ export function seedNotificationTemplates(): NotificationTemplate[] {
   ];
 }
 
-const view = ["dashboard.view", "borrowers.view", "applications.view", "collections.view", "reports.view", "products.view"];
+const view = ["dashboard.view", "borrowers.view", "applications.view", "collections.view", "reports.view", "products.view", "help.manual.view"];
 
 export function seedRoles(): Role[] {
   return [
@@ -264,7 +264,7 @@ export function seedRoles(): Role[] {
       id: "role_borrower",
       name: "Borrower",
       description: "Self-service for a borrower's own record: apply for loans, upload documents, view loans and initiate repayments.",
-      permissions: ["portal.access", "portal.applications.create", "portal.documents.upload", "portal.repayments.initiate"],
+      permissions: ["portal.access", "portal.applications.create", "portal.documents.upload", "portal.repayments.initiate", "help.manual.view"],
       approvalLimit: null,
       status: "ACTIVE",
     },
