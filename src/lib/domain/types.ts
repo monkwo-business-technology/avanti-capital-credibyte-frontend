@@ -201,9 +201,18 @@ export type Config = {
   bureauProfiles: BureauProfile[];
   /** Message templates per notification event, channel and audience (TD-005). Optional for older databases. */
   notificationTemplates?: NotificationTemplate[];
+  /** Pre-filled WhatsApp messages per outreach context (officer clicks a wa.me link). Optional for older databases. */
+  whatsappTemplates?: WhatsAppTemplate[];
 };
 
-export type NotificationChannel = "EMAIL" | "SMS";
+/**
+ * EMAIL and SMS go to the borrower or staff member through the outbox; IN_APP is stored for a staff user and shown
+ * in the application's notification inbox (bell).
+ */
+export type NotificationChannel = "EMAIL" | "SMS" | "IN_APP";
+
+/** Pre-filled text of a WhatsApp chat an officer opens from the app, for one context (see whatsapp.ts). */
+export type WhatsAppTemplate = { context: string; body: string };
 export type NotificationAudience = "BORROWER" | "STAFF";
 
 /** Configurable message for one notification event; `{{placeholder}}` values are filled in when the event occurs. */

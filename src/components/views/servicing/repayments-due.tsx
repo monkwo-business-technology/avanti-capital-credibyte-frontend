@@ -27,7 +27,7 @@ import { ruleList } from "@/lib/domain/rules";
 import type { NotificationChannel } from "@/lib/domain/types";
 import { useCurrentUser, useDb, useFormat, useRun } from "@/lib/store/hooks";
 
-const channelLabels: Record<NotificationChannel, string> = { EMAIL: "E-mail", SMS: "SMS" };
+const channelLabels: Record<NotificationChannel, string> = { EMAIL: "E-mail", SMS: "SMS", IN_APP: "In-app" };
 
 const tone = (daysToDue: number): Tone => (daysToDue < 0 ? "danger" : daysToDue === 0 ? "warning" : "info");
 
@@ -78,7 +78,14 @@ export function RepaymentsDueView() {
     { id: "days", header: "Days", accessor: "daysToDue", numeric: true, sortable: true, cell: (r) => <Badge tone={tone(r.daysToDue)}>{dueText(r.daysToDue)}</Badge>, csv: (r) => r.daysToDue },
     { id: "outstanding", header: "Amount due", accessor: "outstanding", numeric: true, sortable: true, cell: (r) => fmt.money(r.outstanding), csv: (r) => fmt.major(r.outstanding) },
     { id: "phone", header: "Phone", accessor: "phone", cell: (r) => r.phone || "—" },
-    { id: "whatsapp", header: "WhatsApp", accessor: (r) => r.whatsappNumber ?? "", cell: (r) => <WhatsAppLink number={r.whatsappNumber} /> },
+    { id: "whatsapp", header: "WhatsApp", accessor: (r) => r.whatsappNumber ?? "", cell: (r) => (
+        <WhatsAppLink
+          number={r.whatsappNumber}
+          context={r.daysToDue > 0 ? "repayment.upcoming" : r.daysToDue === 0 ? "repayment.dueToday" : "repayment.overdue"}
+          values={{ borrowerName: r.borrowerName, loanRef: r.loanRef, amountDue: fmt.money(r.outstanding), dueDate: fmt.date(r.dueDate), dueText: dueText(r.daysToDue) }}
+        />
+      ),
+    },
     {
       id: "reminder",
       header: "Last reminder",
@@ -167,7 +174,7 @@ export function RepaymentsDueView() {
 function ReminderModal({ row, onClose }: { row: DueInstallment; onClose: () => void }) {
   const fmt = useFormat();
   const run = useRun();
-  const reachable: Record<NotificationChannel, boolean> = { EMAIL: !!row.email, SMS: !!row.phone };
+  const reachable: Record<NotificationChannel, boolean> = { EMAIL: !!row.email, SMS: !!row.phone, IN_APP: false };
   const [channels, setChannels] = useState<NotificationChannel[]>(reminderChannels.filter((c) => reachable[c]));
   const toggle = (c: NotificationChannel, on: boolean) => setChannels((prev) => (on ? [...prev, c] : prev.filter((x) => x !== c)));
   return (

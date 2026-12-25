@@ -3,7 +3,7 @@
  * configuration tables, editable from Administration; nothing here is referenced directly by business logic.
  */
 import { allPermissionKeys } from "../domain/permissions";
-import type { BusinessRule, Config, LoanProduct, LookupItem, NotificationTemplate, Role, User, WorkflowDefinition } from "../domain/types";
+import type { BusinessRule, Config, LoanProduct, LookupItem, NotificationTemplate, Role, User, WhatsAppTemplate, WorkflowDefinition } from "../domain/types";
 
 const l = (code: string, label: string, meta?: LookupItem["meta"], description?: string): LookupItem => ({ code, label, status: "ACTIVE", meta, description });
 const N = (major: number) => major * 100; // NGN minor units (kobo) for seed values only
@@ -156,14 +156,40 @@ export function seedConfig(businessDate: string): Config {
       },
     ],
     notificationTemplates: seedNotificationTemplates(),
+    whatsappTemplates: seedWhatsAppTemplates(),
   };
+}
+
+/** Default pre-filled WhatsApp messages per outreach context (whatsapp.ts); edited under Administration → Notifications. */
+export function seedWhatsAppTemplates(): WhatsAppTemplate[] {
+  const w = (context: string, body: string): WhatsAppTemplate => ({ context, body });
+  return [
+    w("borrower.general", "Hello {{borrowerName}}, this is {{officerName}} from {{institution}}."),
+    w("kyc.documentsMissing", "Hello {{borrowerName}}, this is {{officerName}} from {{institution}}. To complete your profile we still need: {{documents}}. You can upload them in the self-service portal or send them to us."),
+    w("application.returned", "Hello {{borrowerName}}, this is {{officerName}} from {{institution}}. Your loan application {{loanRef}} needs a few changes: {{reason}}. Please contact me so we can complete it."),
+    w("loan.approved", "Hello {{borrowerName}}, good news from {{institution}}: your loan {{loanRef}} for {{amount}} has been approved. I will guide you through the next steps."),
+    w("loan.active", "Hello {{borrowerName}}, this is {{officerName}} from {{institution}} about your loan {{loanRef}}. Your next repayment is due on {{dueDate}}."),
+    w("repayment.upcoming", "Hello {{borrowerName}}, a friendly reminder from {{institution}}: {{amountDue}} on your loan {{loanRef}} is due on {{dueDate}} ({{dueText}}). Thank you for paying on time."),
+    w("repayment.dueToday", "Hello {{borrowerName}}, this is {{officerName}} from {{institution}}. {{amountDue}} on your loan {{loanRef}} is due today ({{dueDate}}). Please make your payment to avoid penalties."),
+    w("repayment.overdue", "Hello {{borrowerName}}, this is {{officerName}} from {{institution}}. {{amountDue}} on your loan {{loanRef}} was due on {{dueDate}} and is now {{dueText}}. Please pay as soon as possible or call me to agree a plan."),
+  ];
 }
 
 /** Default notification messages (TD-005); administrators edit them under Administration → Notifications. */
 export function seedNotificationTemplates(): NotificationTemplate[] {
   const t = (event: string, channel: NotificationTemplate["channel"], audience: NotificationTemplate["audience"], subject: string, body: string): NotificationTemplate => ({ event, channel, audience, enabled: true, subject, body });
   const sms = (event: string, body: string) => t(event, "SMS", "BORROWER", "", body);
+  // In-app (staff inbox): the subject is the headline in the bell, the body one or two short sentences.
+  const app = (event: string, subject: string, body: string) => t(event, "IN_APP", "STAFF", subject, body);
   return [
+    app("approval.pending", "Approval needed: {{entityLabel}}", "{{summary}} is waiting for your decision at \"{{step}}\" (requested by {{makerName}}, due {{dueAt}})."),
+    app("loan.approved", "Loan {{loanRef}} approved", "{{borrowerName}} · {{amount}}"),
+    app("loan.rejected", "Loan {{loanRef}} rejected", "{{borrowerName}}: {{reason}}"),
+    app("loan.returned", "Loan {{loanRef}} returned for changes", "{{borrowerName}}: {{reason}}"),
+    app("loan.disbursed", "Loan {{loanRef}} disbursed", "{{borrowerName}} · {{amount}} net on {{date}}"),
+    app("loan.inArrears", "Loan {{loanRef}} is in arrears", "{{borrowerName}} has a payment past due."),
+    app("loan.delinquent", "Loan {{loanRef}} is delinquent", "{{borrowerName}} has passed the delinquency threshold."),
+    app("promise.broken", "Promise to pay broken: {{loanRef}}", "{{borrowerName}} missed {{amount}} promised for {{date}}."),
     t("approval.pending", "EMAIL", "STAFF", "Approval needed: {{entityLabel}}", "Hello {{recipientName}},\n\n{{summary}} is waiting for your decision at step \"{{step}}\" (requested by {{makerName}}, due {{dueAt}}).\n\n{{institution}}"),
     t("loan.approved", "EMAIL", "BORROWER", "Your loan {{loanRef}} has been approved", "Dear {{recipientName}},\n\nYour loan application {{loanRef}} for {{amount}} has been approved.\n\n{{institution}}"),
     sms("loan.approved", "{{institution}}: your loan {{loanRef}} for {{amount}} has been approved."),
@@ -195,10 +221,64 @@ export function seedNotificationTemplates(): NotificationTemplate[] {
     t("PASSWORD_RESET_REQUESTED", "EMAIL", "STAFF", "Reset your {{institution}} password", "Hello {{recipientName}},\n\nWe received a request to reset the password for {{email}}. Open this link within {{expiresMinutes}} minutes to choose a new password:\n\n{{resetUrl}}\n\nIf you did not ask for this, ignore this e-mail; your password stays the same.\n\n{{institution}}"),
     t("PASSWORD_RESET_REQUESTED", "EMAIL", "BORROWER", "Reset your {{institution}} password", "Dear {{recipientName}},\n\nWe received a request to reset the password for {{email}}. Open this link within {{expiresMinutes}} minutes to choose a new password:\n\n{{resetUrl}}\n\nIf you did not ask for this, ignore this e-mail; your password stays the same.\n\n{{institution}}"),
     t("user.created", "EMAIL", "BORROWER", "Your {{institution}} self-service account", "Dear {{recipientName}},\n\nA self-service account has been created for you ({{email}}). We will send your sign-in details separately."),
+    // Applications and KYC
+    t("application.submitted", "EMAIL", "BORROWER", "We received your loan application {{loanRef}}", "Dear {{recipientName}},\n\nThank you. We have received your loan application {{loanRef}} for {{amount}} and will review it shortly. We will contact you if we need anything else.\n\n{{institution}}"),
+    t("application.submitted", "EMAIL", "STAFF", "New application to review: {{loanRef}}", "Hello {{recipientName}},\n\nLoan application {{loanRef}} from {{borrowerName}} for {{amount}} has been submitted and is ready for review.\n\n{{institution}}"),
+    app("application.submitted", "Application submitted: {{loanRef}}", "{{borrowerName}} applied for {{amount}}; ready for review."),
+    app("kyc.documentUploaded", "Document to verify: {{borrowerName}}", "{{uploadedBy}} uploaded {{documents}} for {{borrowerName}} ({{borrowerRef}})."),
+    t("kyc.documentRejected", "EMAIL", "BORROWER", "A document you provided could not be accepted", "Dear {{recipientName}},\n\nWe could not accept the following document(s): {{documents}}. Reason: {{reason}}.\n\nPlease provide a replacement through the self-service portal or your account officer.\n\n{{institution}}"),
+    sms("kyc.documentRejected", "{{institution}}: we could not accept your {{documents}} ({{reason}}). Please provide a replacement."),
+    app("kyc.documentRejected", "Document rejected: {{borrowerName}}", "{{documents}} rejected for {{borrowerRef}}: {{reason}}."),
+    t("kyc.documentExpired", "EMAIL", "BORROWER", "A document on your profile has expired", "Dear {{recipientName}},\n\nThe following document(s) on your profile have expired: {{documents}}. Please provide a current copy through the self-service portal or your account officer.\n\n{{institution}}"),
+    sms("kyc.documentExpired", "{{institution}}: your {{documents}} on file has expired. Please provide a current copy."),
+    app("kyc.documentExpired", "Document expired: {{borrowerName}}", "{{documents}} for {{borrowerRef}} has expired."),
+    t("kyc.verified", "EMAIL", "BORROWER", "Your profile has been verified", "Dear {{recipientName}},\n\nYour identity documents have been verified and your profile is complete.\n\n{{institution}}"),
+    app("kyc.verified", "KYC verified: {{borrowerName}}", "All required documents for {{borrowerRef}} are verified."),
+    // Approvals
+    t("approval.decided", "EMAIL", "STAFF", "Your request was {{outcome}}: {{entityLabel}}", "Hello {{recipientName}},\n\nYour request \"{{summary}}\" was {{outcome}} by {{decidedBy}}.\n\nNote: {{note}}\n\n{{institution}}"),
+    app("approval.decided", "Request {{outcome}}: {{entityLabel}}", "{{summary}} was {{outcome}} by {{decidedBy}}. Note: {{note}}"),
+    // Servicing and collections
+    t("penalty.assessed", "EMAIL", "BORROWER", "Late payment charge on loan {{loanRef}}", "Dear {{recipientName}},\n\nA late payment charge of {{amount}} was added to your loan {{loanRef}} on {{date}} for installment(s) {{installmentNo}}. Please pay the overdue amount as soon as possible to avoid further charges.\n\n{{institution}}"),
+    sms("penalty.assessed", "{{institution}}: a late charge of {{amount}} was added to loan {{loanRef}}. Please pay the overdue amount to avoid further charges."),
+    t("promise.recorded", "EMAIL", "BORROWER", "Your payment arrangement on loan {{loanRef}}", "Dear {{recipientName}},\n\nThank you for agreeing to pay {{amount}} on loan {{loanRef}} by {{date}}. We have recorded your promise.\n\n{{institution}}"),
+    sms("promise.recorded", "{{institution}}: thank you. We recorded your promise to pay {{amount}} on loan {{loanRef}} by {{date}}."),
+    app("promise.kept", "Promise to pay kept: {{loanRef}}", "{{borrowerName}} paid the {{amount}} promised for {{date}}."),
+    t("loan.restructured", "EMAIL", "BORROWER", "Your loan {{loanRef}} has been restructured", "Dear {{recipientName}},\n\nYour loan {{loanRef}} has been restructured from {{date}}: {{amount}} over {{tenure}} installments at {{annualRate}} a year. Your new repayment schedule is available from your account officer or in the self-service portal.\n\n{{institution}}"),
+    app("loan.restructured", "Loan {{loanRef}} restructured", "{{borrowerName}}: {{amount}} over {{tenure}} installments at {{annualRate}}."),
+    t("loan.writtenOff", "EMAIL", "STAFF", "Loan {{loanRef}} written off", "Hello {{recipientName}},\n\nLoan {{loanRef}} for {{borrowerName}} was written off on {{date}} (principal {{amount}}). Reason: {{reason}}.\n\n{{institution}}"),
+    app("loan.writtenOff", "Loan {{loanRef}} written off", "{{borrowerName}}: principal {{amount}}. {{reason}}"),
+    t("loan.escalated", "EMAIL", "STAFF", "Loan {{loanRef}} escalated to {{level}}", "Hello {{recipientName}},\n\n{{escalatedBy}} escalated loan {{loanRef}} for {{borrowerName}} to {{level}}. Reason: {{reason}}.\n\n{{institution}}"),
+    app("loan.escalated", "Escalated to {{level}}: {{loanRef}}", "{{borrowerName}}: {{reason}} (by {{escalatedBy}})."),
+    t("payment.reported", "EMAIL", "STAFF", "Payment reported on loan {{loanRef}}", "Hello {{recipientName}},\n\n{{borrowerName}} reported a payment of {{amount}} on {{date}} for loan {{loanRef}} (reference {{reference}}). Please confirm or reject it.\n\n{{institution}}"),
+    app("payment.reported", "Payment to confirm: {{loanRef}}", "{{borrowerName}} reported {{amount}} (ref {{reference}})."),
+    t("securityDeposit.refunded", "EMAIL", "BORROWER", "Security deposit refunded on loan {{loanRef}}", "Dear {{recipientName}},\n\nThe security deposit of {{amount}} held on loan {{loanRef}} was refunded to you on {{date}}.\n\n{{institution}}"),
+    t("securityDeposit.applied", "EMAIL", "BORROWER", "Security deposit applied to loan {{loanRef}}", "Dear {{recipientName}},\n\nThe security deposit of {{amount}} held on loan {{loanRef}} was applied to your loan balance on {{date}}.\n\n{{institution}}"),
+    // Investments (investors receive customer-audience messages)
+    t("investment.booked", "EMAIL", "BORROWER", "Your investment {{investmentRef}} is confirmed", "Dear {{recipientName}},\n\nYour investment {{investmentRef}} of {{amount}} is confirmed from {{date}} at {{annualRate}} a year, maturing on {{maturityDate}}.\n\n{{institution}}"),
+    sms("investment.booked", "{{institution}}: your investment {{investmentRef}} of {{amount}} is confirmed at {{annualRate}} p.a., maturing {{maturityDate}}."),
+    t("investment.payout", "EMAIL", "BORROWER", "Payment on your investment {{investmentRef}}", "Dear {{recipientName}},\n\nWe paid {{amount}} on your investment {{investmentRef}} on {{date}} (reference {{reference}}).\n\n{{institution}}"),
+    sms("investment.payout", "{{institution}}: {{amount}} paid on investment {{investmentRef}} (ref {{reference}})."),
+    t("investment.liquidated", "EMAIL", "BORROWER", "Your investment {{investmentRef}} has been liquidated", "Dear {{recipientName}},\n\nYour investment {{investmentRef}} was liquidated on {{date}}. The payout is {{amount}}. Reason: {{reason}}.\n\n{{institution}}"),
+    t("investment.rolledOver", "EMAIL", "BORROWER", "Your investment {{investmentRef}} has been rolled over", "Dear {{recipientName}},\n\nYour investment {{investmentRef}} has been rolled over into {{newRef}}: {{amount}} from {{date}} at {{annualRate}} a year, maturing on {{maturityDate}}.\n\n{{institution}}"),
+    // Accounts and bureau
+    t("user.deactivated", "EMAIL", "STAFF", "Your {{institution}} account has been deactivated", "Hello {{recipientName}},\n\nYour account ({{email}}) has been deactivated and can no longer sign in. If you think this is a mistake, contact your administrator.\n\n{{institution}}"),
+    t("user.deactivated", "EMAIL", "BORROWER", "Your {{institution}} self-service account has been deactivated", "Dear {{recipientName}},\n\nYour self-service account ({{email}}) has been deactivated. If you think this is a mistake, please contact us.\n\n{{institution}}"),
+    t("user.roleChanged", "EMAIL", "STAFF", "Your role has changed", "Hello {{recipientName}},\n\nYour role on your {{institution}} account ({{email}}) is now {{roleName}}. What you can see and do has changed accordingly.\n\n{{institution}}"),
+    app("user.roleChanged", "Your role is now {{roleName}}", "Your access has been updated to match the new role."),
+    app("bureau.unavailable", "Bureau check failed: {{borrowerName}}", "{{bureauName}} did not return a report for {{borrowerRef}} ({{reason}}). Retry later."),
+    // Security notices (queued by the sign-in service; never include links or secrets)
+    t("password.changed", "EMAIL", "STAFF", "Your {{institution}} password was changed", "Hello {{recipientName}},\n\nThe password for {{email}} was changed on {{date}} ({{method}}).\n\nIf you did not do this, contact your administrator immediately.\n\n{{institution}}"),
+    t("password.changed", "EMAIL", "BORROWER", "Your {{institution}} password was changed", "Dear {{recipientName}},\n\nThe password for {{email}} was changed on {{date}} ({{method}}).\n\nIf you did not do this, please contact us immediately.\n\n{{institution}}"),
+    t("mfa.enabled", "EMAIL", "STAFF", "Two-factor authentication turned on", "Hello {{recipientName}},\n\nTwo-factor authentication was turned on for {{email}} on {{date}}.\n\nIf you did not do this, contact your administrator immediately.\n\n{{institution}}"),
+    t("mfa.enabled", "EMAIL", "BORROWER", "Two-factor authentication turned on", "Dear {{recipientName}},\n\nTwo-factor authentication was turned on for {{email}} on {{date}}.\n\nIf you did not do this, please contact us immediately.\n\n{{institution}}"),
+    t("mfa.disabled", "EMAIL", "STAFF", "Two-factor authentication turned off", "Hello {{recipientName}},\n\nTwo-factor authentication was turned off for {{email}} on {{date}}.\n\nIf you did not do this, contact your administrator immediately.\n\n{{institution}}"),
+    t("mfa.disabled", "EMAIL", "BORROWER", "Two-factor authentication turned off", "Dear {{recipientName}},\n\nTwo-factor authentication was turned off for {{email}} on {{date}}.\n\nIf you did not do this, please contact us immediately.\n\n{{institution}}"),
+    t("mfa.reset", "EMAIL", "STAFF", "Two-factor authentication was reset", "Hello {{recipientName}},\n\nAn administrator reset two-factor authentication for {{email}} on {{date}}. You will be asked to set it up again at your next sign-in.\n\nIf you did not ask for this, contact your administrator immediately.\n\n{{institution}}"),
+    t("mfa.reset", "EMAIL", "BORROWER", "Two-factor authentication was reset", "Dear {{recipientName}},\n\nTwo-factor authentication for {{email}} was reset on {{date}}. You will be asked to set it up again at your next sign-in.\n\nIf you did not ask for this, please contact us immediately.\n\n{{institution}}"),
   ];
 }
 
-const view = ["dashboard.view", "borrowers.view", "applications.view", "collections.view", "reports.view", "products.view", "help.manual.view"];
+const view = ["dashboard.view", "borrowers.view", "applications.view", "collections.view", "reports.view", "products.view", "help.manual.view", "notifications.inbox.view"];
 
 export function seedRoles(): Role[] {
   return [
@@ -502,7 +582,7 @@ export function seedRules(): BusinessRule[] {
     r("documents.maxSizeBytes", "Borrowers & KYC", "Maximum document size", "Largest file accepted for KYC and loan documents, in bytes.", "number", 10 * 1024 * 1024, { min: 1, unit: "bytes" }),
     r("documents.allowedContentTypes", "Borrowers & KYC", "Accepted document file types", "Content types accepted for uploaded KYC and loan documents.", "list", ["application/pdf", "image/jpeg", "image/png"]),
     r("borrowers.whatsapp.countryCode", "Borrowers & KYC", "WhatsApp country code", "Country calling code added to WhatsApp numbers entered in local form (a leading 0 is replaced by it).", "text", "234"),
-    r("borrowers.whatsapp.linkTemplate", "Borrowers & KYC", "WhatsApp link", "Link that opens the installed WhatsApp app on a chat; {{number}} is the number in international form without \"+\". Use https://wa.me/{{number}} to open WhatsApp Web instead.", "text", "whatsapp://send?phone={{number}}"),
+    r("borrowers.whatsapp.linkTemplate", "Borrowers & KYC", "WhatsApp link", "Link that opens a WhatsApp chat: {{number}} is the number in international form (country code and digits, no +, spaces or dashes) and {{text}} the URL-encoded pre-filled message (Administration → Notifications → WhatsApp).", "text", "https://wa.me/{{number}}?text={{text}}"),
 
     // Repayment reminders (borrower e-mail / SMS through the notification outbox)
     r("reminders.automatic.enabled", "Repayment reminders", "Send reminders automatically", "Send repayment reminders on the days set below, when the business date moves and on the API's reminder timer. Officers can always send one by hand.", "boolean", true),
@@ -515,6 +595,9 @@ export function seedRules(): BusinessRule[] {
     // Approval workflow
     r("workflow.sod.oneDecisionPerUser", "Approval workflow", "One decision per user", "A user may decide only one step of the same request.", "boolean", true),
     r("notifications.maxAttempts", "Notifications", "Delivery attempts", "Times an e-mail or SMS is tried before it is marked failed.", "number", 5, { min: 1 }),
+    r("notifications.email.accentColor", "Notifications", "E-mail accent colour", "Header colour of HTML e-mails, as a hex colour (e.g. the brand primary colour).", "text", "#0E1A66"),
+    r("notifications.email.logoUrl", "Notifications", "E-mail logo", "Public https:// address of the logo shown in the e-mail header; leave empty to show the institution name instead.", "text", ""),
+    r("notifications.email.footer", "Notifications", "E-mail footer", "Text at the bottom of every e-mail (e.g. contact details or a disclaimer).", "text", "This is an automated message. Please do not reply to this e-mail."),
     r("notifications.retryBackoffMinutes", "Notifications", "Retry delay", "Minutes to wait after a failed delivery, multiplied by the attempt number.", "number", 5, { min: 0, unit: "minutes" }),
     r("workflow.defaultSlaHours", "Approval workflow", "Default step SLA (hours)", "SLA for an approval step when its workflow defines none (requests created before multi-step workflows).", "number", 24, { min: 1, unit: "hours" }),
     r("workflow.sla.warnWithin", "Approval workflow", "SLA warning threshold", "Requests turn amber when their step is due within this time.", "duration", { amount: 4, unit: "hours" }),

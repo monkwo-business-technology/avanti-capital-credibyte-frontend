@@ -34,7 +34,10 @@ import {
   type MenuItem,
 } from "@credigit/web-ui";
 
+import { WhatsAppLink } from "@/components/whatsapp-link";
 import { disbursementReadiness, isServicing, positionOf } from "@/lib/domain/commands";
+import { daysBetween } from "@/lib/domain/dates";
+import { dueText } from "@/lib/domain/reminders";
 import type { Loan } from "@/lib/domain/types";
 import { useCurrentUser, useDb, useFormat, useRun } from "@/lib/store/hooks";
 import { loanStatusLabels, loanStatusTones } from "@/lib/ui/status";
@@ -206,7 +209,25 @@ function LoanDetail({ loan }: { loan: Loan }) {
           { label: "Next due", value: pos.nextDue ? `${fmt.money(pos.nextDue.outstanding)} · ${fmt.date(pos.nextDue.dueDate)}` : "—" },
         ]
       : []),
+    ...(borrower?.whatsappNumber ? [{ label: "WhatsApp", value: loanWhatsApp() }] : []),
   ];
+
+  /** WhatsApp opens with the message for the loan's situation: returned, approved, overdue or in good standing. */
+  function loanWhatsApp() {
+    const values: Record<string, string> = { borrowerName: borrower?.name ?? "", loanRef: loan.ref, amount: fmt.money(loan.approvedAmount ?? loan.requestedAmount) };
+    const firstOverdue = pos?.installments.find((i) => i.outstanding > 0 && i.dueDate < fmt.businessDate);
+    let context = "borrower.general";
+    if (s === "RETURNED") context = "application.returned";
+    else if (s === "APPROVED") context = "loan.approved";
+    else if (pos && isServicing(loan) && firstOverdue) {
+      context = "repayment.overdue";
+      Object.assign(values, { amountDue: fmt.money(pos.overdueAmount), dueDate: fmt.date(firstOverdue.dueDate), dueText: dueText(daysBetween(fmt.businessDate, firstOverdue.dueDate)) });
+    } else if (pos?.nextDue && isServicing(loan)) {
+      context = "loan.active";
+      values.dueDate = fmt.date(pos.nextDue.dueDate);
+    }
+    return <WhatsAppLink number={borrower?.whatsappNumber} context={context} values={{ ...values, reason: loan.decision?.reason }} />;
+  }
 
   const pendingRequests = db.requests.filter((r) => r.status === "PENDING" && r.entityId === loan.id);
   const preDisbursement = !loan.disbursement;

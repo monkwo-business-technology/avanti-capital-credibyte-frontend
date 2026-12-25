@@ -61,6 +61,7 @@ import {
   type SideNavGroup,
 } from "@credigit/web-ui";
 
+import { toAppNotifications, useInbox } from "@/components/inbox";
 import { appConfig } from "@/lib/app-config";
 import { isServicing, positionOf } from "@/lib/domain/commands";
 import { pendingSignInStep } from "@/lib/api/session";
@@ -160,6 +161,7 @@ const breadcrumbLabels: Record<string, string> = {
   roles: "Roles & limits",
   brand: "Brand",
   new: "New",
+  notifications: "Notifications",
   help: "User manual",
   due: "Due & overdue",
 };
@@ -262,6 +264,10 @@ function SignedInFrame({ children }: { children: ReactNode }) {
     else if (borrowerSignIn) router.replace("/portal");
   }, [missingUser, borrowerSignIn, router]);
 
+  // The bell shows the user's stored in-app notifications; without the inbox permission, live work items instead.
+  const hasInbox = can("notifications.inbox.view") && !!user && !user.borrowerId;
+  const inbox = useInbox(hasInbox);
+
   if (!user || user.borrowerId) return null;
 
   const segments = pathname.split("/").filter(Boolean);
@@ -279,7 +285,21 @@ function SignedInFrame({ children }: { children: ReactNode }) {
       <IconButton label={toggleLabel} icon={navLayout === "side" ? <PanelTop className="size-5" /> : <PanelLeft className="size-5" />} variant="text" onClick={toggleLayout} />
     </Tooltip>
   );
-  const notificationsNode = (
+  const notificationsNode = hasInbox ? (
+    <NotificationCenter
+      notifications={toAppNotifications(inbox.items, (iso) => fmt.dateTime(iso))}
+      onMarkRead={(id) => void inbox.markRead(id)}
+      onMarkAllRead={() => void inbox.markAllRead()}
+      onNotificationClick={(n) => void inbox.markRead(n.id)}
+      filters={[{ id: "approvals", label: "Approvals" }, { id: "collections", label: "Collections" }]}
+      footer={
+        <Button as={Link} href="/notifications" variant="text" size="small">
+          View all notifications
+        </Button>
+      }
+      linkComponent={Link}
+    />
+  ) : (
     <NotificationCenter notifications={notifications} filters={[{ id: "approvals", label: "Approvals" }, { id: "collections", label: "Collections" }, { id: "origination", label: "Origination" }]} linkComponent={Link} />
   );
   const userMenuNode = (

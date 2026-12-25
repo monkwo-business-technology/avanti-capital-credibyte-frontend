@@ -76,6 +76,15 @@ export function BorrowerDetailView({ id }: { id: string }) {
   // The self-service role is whichever active role grants portal access (no role ID is assumed).
   const portalRole = db.roles.find((r) => r.status === "ACTIVE" && r.permissions.includes("portal.access"));
   const ageApplies = String(db.config.lookups.borrowerTypes.find((t) => t.code === borrower.type)?.meta?.ageApplies ?? "false") === "true";
+  // WhatsApp opens with a message for the situation: outstanding KYC documents, otherwise a general greeting.
+  const missingDocs = requiredDocuments(db.config, borrower.type).filter((t) => [...borrower.documents].reverse().find((d) => d.typeCode === t)?.status !== "VERIFIED");
+  const whatsapp = (
+    <WhatsAppLink
+      number={borrower.whatsappNumber}
+      context={missingDocs.length ? "kyc.documentsMissing" : "borrower.general"}
+      values={{ borrowerName: borrower.name, documents: missingDocs.map((t) => fmt.lookup("documentTypes", t)).join(", ") }}
+    />
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -91,7 +100,7 @@ export function BorrowerDetailView({ id }: { id: string }) {
         facts={[
           { label: "Primary ID", value: borrower.primaryId, mono: true },
           { label: "Phone", value: borrower.phone },
-          ...(borrower.whatsappNumber ? [{ label: "WhatsApp", value: <WhatsAppLink number={borrower.whatsappNumber} /> }] : []),
+          ...(borrower.whatsappNumber ? [{ label: "WhatsApp", value: whatsapp }] : []),
           { label: ageApplies ? "Monthly income" : "Monthly revenue", value: fmt.money(borrower.monthlyIncome), mono: true },
           { label: "Risk tier", value: borrower.riskTier ? fmt.lookup("riskTiers", borrower.riskTier) : "Not rated" },
         ]}
@@ -173,7 +182,7 @@ function ProfileTab({ borrower, ageApplies }: { borrower: Borrower; ageApplies: 
             { label: ageApplies ? "Primary national ID" : "Registration number", value: borrower.primaryId, mono: true, copyValue: borrower.primaryId },
             ...(ageApplies ? [{ label: "Date of birth", value: fmt.date(borrower.dateOfBirth) }] : []),
             { label: "Phone", value: borrower.phone },
-            { label: "WhatsApp", value: <WhatsAppLink number={borrower.whatsappNumber} /> },
+            { label: "WhatsApp", value: <WhatsAppLink number={borrower.whatsappNumber} context="borrower.general" values={{ borrowerName: borrower.name }} /> },
             { label: "Email", value: borrower.email },
             { label: "Address", value: borrower.address, span: 2 as const },
             { label: ageApplies ? "Employer" : "Industry / sector", value: borrower.employer },
