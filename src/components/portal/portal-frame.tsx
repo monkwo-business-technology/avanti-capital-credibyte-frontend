@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
-import { FilePlus2, FileText, Home, LogOut, ShieldCheck } from "lucide-react";
+import { BookOpen, FilePlus2, FileText, Home, LogOut, ShieldCheck } from "lucide-react";
 import { Button, EmptyState } from "@credigit/web-ui";
 
 import tenant from "@/config/tenant.json";
@@ -14,6 +14,7 @@ const nav = [
   { href: "/portal", label: "My loans", icon: <Home className="size-4" />, permission: "portal.access" },
   { href: "/portal/apply", label: "Apply for a loan", icon: <FilePlus2 className="size-4" />, permission: "portal.applications.create" },
   { href: "/portal/documents", label: "My documents", icon: <FileText className="size-4" />, permission: "portal.documents.upload" },
+  { href: "/portal/help", label: "Help", icon: <BookOpen className="size-4" />, permission: "help.manual.view" },
 ];
 
 /** Borrower self-service chrome (used inside AppFrame, which handles the session and snapshot). */
