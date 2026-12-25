@@ -11,7 +11,7 @@ import { percentOf, toMajor, toMinor } from "./money";
 import { ruleBool, ruleList, ruleNumber, ruleText } from "./rules";
 import { canDecide, currentStep, instantiateSteps, recordDecision, remainingSteps, validateWorkflow, workflowFor } from "./workflow";
 import { buildSchedule, frequencyMeta, upfrontFees } from "./schedule";
-import { notificationEvent } from "./notification-events";
+import { notificationEvent, whatsappContext } from "./notification-events";
 import type {
   AgingBucket,
   ApprovalCondition,
@@ -32,6 +32,7 @@ import type {
   LookupCategory,
   LookupItem,
   NotificationTemplate,
+  WhatsAppTemplate,
   RequestDecision,
   WorkflowAction,
   WorkflowDefinition,
@@ -1793,6 +1794,7 @@ type ConfigChange =
   | { kind: "bureau"; profile: BureauProfile }
   | { kind: "role"; role: Role }
   | { kind: "notificationTemplate"; template: NotificationTemplate }
+  | { kind: "whatsappTemplate"; template: WhatsAppTemplate }
   | { kind: "product"; product: LoanProduct };
 
 /**
@@ -1828,6 +1830,8 @@ requestAppliers.CONFIG_CHANGE = (ctx, req) => {
       return applyRole(ctx, c.role);
     case "notificationTemplate":
       return applyNotificationTemplate(ctx, c.template);
+    case "whatsappTemplate":
+      return applyWhatsAppTemplate(ctx, c.template);
     case "product": {
       // Re-validated at approval time: configuration may have changed since the request was made.
       const errors = validateProduct(ctx.db.config, c.product);
@@ -2045,7 +2049,8 @@ export function saveNotificationTemplate(ctx: Ctx, template: NotificationTemplat
   if (!def) throw new DomainError(`Unknown notification event "${template.event}".`);
   if (!def.audiences.includes(template.audience)) throw new DomainError(`"${def.label}" is not sent to ${template.audience.toLowerCase()} recipients.`);
   if (!template.body.trim()) throw new DomainError("Message text is required.");
-  if (template.channel === "EMAIL" && !template.subject.trim()) throw new DomainError("An e-mail subject is required.");
+  if (template.channel !== "SMS" && !template.subject.trim()) throw new DomainError(template.channel === "EMAIL" ? "An e-mail subject is required." : "An in-app headline is required.");
+  if (template.channel === "IN_APP" && template.audience !== "STAFF") throw new DomainError("In-app messages are for staff only.");
   const unknown = [...`${template.subject} ${template.body}`.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]).filter((k) => !def.placeholders.includes(k));
   if (unknown.length) throw new DomainError(`Unknown placeholder(s) for this event: ${[...new Set(unknown)].join(", ")}.`);
   const label = `${def.label} (${template.channel.toLowerCase()}, ${template.audience.toLowerCase()})`;
@@ -2060,6 +2065,27 @@ function applyNotificationTemplate(ctx: Ctx, template: NotificationTemplate): Co
   else list.push(template);
   configAudit(ctx, "notificationTemplates", `Notification "${template.event}" (${template.channel}, ${template.audience}) ${template.enabled ? "saved" : "disabled"}`, diffAll(before ?? {}, template));
   return { message: "Notification template saved." };
+}
+
+/** Pre-filled WhatsApp message for one outreach context; placeholders must belong to the context. */
+export function saveWhatsAppTemplate(ctx: Ctx, template: WhatsAppTemplate): CommandResult {
+  guard(ctx, "config.manage", "CONFIG_CHANGE", "Configuration", "whatsappTemplates");
+  const def = whatsappContext(template.context);
+  if (!def) throw new DomainError(`Unknown WhatsApp context "${template.context}".`);
+  if (!template.body.trim()) throw new DomainError("Message text is required.");
+  const unknown = [...template.body.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]).filter((k) => !def.placeholders.includes(k));
+  if (unknown.length) throw new DomainError(`Unknown placeholder(s) for this message: ${[...new Set(unknown)].join(", ")}.`);
+  return governedChange(ctx, { kind: "whatsappTemplate", template }, "Configuration", `whatsapp:${template.context}`, `WhatsApp: ${def.label}`, `Change WhatsApp message "${def.label}"`) ?? applyWhatsAppTemplate(ctx, template);
+}
+
+function applyWhatsAppTemplate(ctx: Ctx, template: WhatsAppTemplate): CommandResult {
+  const list = (ctx.db.config.whatsappTemplates ??= []);
+  const idx = list.findIndex((t) => t.context === template.context);
+  const before = idx >= 0 ? list[idx] : undefined;
+  if (idx >= 0) list[idx] = template;
+  else list.push(template);
+  configAudit(ctx, "whatsappTemplates", `WhatsApp message "${template.context}" saved`, diffAll(before ?? {}, template));
+  return { message: "WhatsApp message saved." };
 }
 
 export function saveBureauProfile(ctx: Ctx, profile: BureauProfile): CommandResult {

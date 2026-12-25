@@ -112,6 +112,17 @@ time so later product edits never change contracted loans.
 - **PDF files for sharing:** `npm run manual:pdf [-- <dir>]` writes one PDF per shipped role plus "All roles" to
   `manual-pdf/` (git-ignored).
 
+### Notifications
+
+- **Bell and inbox:** the header bell shows the user's stored in-app notifications (`src/components/inbox.tsx`). The full
+  list is at `/notifications`. Both need `notifications.inbox.view`.
+- **Administration → Notifications** has three tabs:
+  - *Message templates:* e-mail, SMS and in-app, per event and audience, with a live HTML preview for e-mail.
+  - *WhatsApp messages:* pre-filled text per outreach context.
+  - *Outbox:* e-mail and SMS delivery status, message preview and "Send again now".
+- **WhatsApp links:** `WhatsAppLink` (`src/components/whatsapp-link.tsx`) opens `wa.me` with the message for the context
+  (borrower page, loan page, Due & overdue).
+
 ### Money
 
 All amounts are integers in the currency minor unit; rounding uses the configured mode and the last installment

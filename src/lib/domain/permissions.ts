@@ -18,7 +18,7 @@ export const permissionModules = [
   { id: "finance", label: "Finance & statements" },
   { id: "admin", label: "Administration" },
   { id: "portal", label: "Borrower self-service" },
-  { id: "help", label: "Help & user manual" },
+  { id: "help", label: "Help, manual & notifications" },
 ] as const;
 
 export const permissions = [
@@ -85,6 +85,8 @@ export const permissions = [
   { key: "portal.repayments.initiate", label: "Initiate repayments (own loans)", module: "portal", level: "edit" },
   // Every shipped role holds it: the manual is for every signed-in user, filtered to what their role may do.
   { key: "help.manual.view", label: "Read the user manual and download it as PDF", module: "help", level: "view" },
+  { key: "notifications.inbox.view", label: "Receive and read in-app notifications", module: "help", level: "view" },
+  { key: "notifications.outbox.retry", label: "Resend failed e-mail and SMS notifications", module: "admin", level: "edit", sensitive: true },
 ] as const;
 
 export type PermissionKey = (typeof permissions)[number]["key"];

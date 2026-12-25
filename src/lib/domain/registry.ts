@@ -90,6 +90,7 @@ export const commandRegistry = {
   setRule: cmd.setRule,
   saveKycRequirement: cmd.saveKycRequirement,
   saveNotificationTemplate: cmd.saveNotificationTemplate,
+  saveWhatsAppTemplate: cmd.saveWhatsAppTemplate,
   saveBureauProfile: cmd.saveBureauProfile,
   saveRole: cmd.saveRole,
   // Users
